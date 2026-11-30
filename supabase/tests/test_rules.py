@@ -1,0 +1,311 @@
+# Permission-rule tests for supabase/schema.sql.
+# Needs a local Postgres on port 5499 with a database "fitr" that has
+# tests/supabase-shim.sql (a stand-in for Supabase's auth and storage)
+# and schema.sql loaded. Run: python3 supabase/tests/test_rules.py
+# It empties fitr_records first, so never point it at the real database.
+import subprocess, json, sys
+DB = ['psql','-h','127.0.0.1','-p','5499','-U','postgres','-d','fitr','-At','-q','-v','ON_ERROR_STOP=1']
+def raw(sql):
+    r = subprocess.run(DB+['-c',sql],capture_output=True,text=True)
+    return r.returncode, (r.stdout.strip() if r.returncode==0 else r.stderr.strip().split('\n')[0])
+def q(who, sql):
+    role = 'anon' if who is None else 'authenticated'
+    claims = json.dumps({'email': who} if who else {})
+    full = f"begin; set local role {role}; select set_config('request.jwt.claims', '{claims}', true); {sql}; commit;"
+    r = subprocess.run(DB+['-c',full],capture_output=True,text=True)
+    if r.returncode: return False, r.stderr.strip().split('\n')[0].replace('ERROR:  ','')
+    lines = r.stdout.strip().split('\n')[1:]  # drop set_config output
+    return True, '\n'.join(lines)
+def save(who, coll, item): return q(who, f"select public.fitr_save('{coll}', $j${json.dumps(item)}$j$::jsonb)")
+def lst(who, coll):
+    ok, out = q(who, f"select coalesce(json_agg(x), '[]') from public.fitr_list('{coll}') x")
+    return json.loads(out) if ok else out
+def rm(who, coll, id): return q(who, f"select public.fitr_remove('{coll}', '{id}')")
+fails = 0
+def check(name, cond, detail=''):
+    global fails
+    print(('PASS ' if cond else 'FAIL ') + name + ('' if cond else f'  -> {detail}'))
+    if not cond: fails += 1
+
+raw("truncate public.fitr_records")
+# Seed allowlist + tribunees as the database owner (like the seed file does).
+raw("""insert into public.fitr_records(coll,id,owner,data) values
+ ('allowlist','al-ammar','ammar@fiwa.sch.id','{"admin":true}'),
+ ('allowlist','al-khal','khal@fiwa.sch.id','{"admin":false}'),
+ ('tribunees','tri-khal','khal@fiwa.sch.id','{"name":"Khalifah","role":"Layout","grade":"G9","bio":""}'),
+ ('tribunees','tri-ammar','ammar@fiwa.sch.id','{"name":"Ammar","role":"Founder","grade":"G9"}')""")
+GUEST=None; PUB='sam@gmail.com'; FIWA='student@fiwa.sch.id'; KHAL='khal@fiwa.sch.id'; ADMIN='ammar@fiwa.sch.id'
+FAKE='khal@fiwa.sch.id.evil.com'
+
+# Role checks
+for who,t,a in [(GUEST,'f','f'),(PUB,'f','f'),(FIWA,'f','f'),(KHAL,'t','f'),(ADMIN,'t','t'),(FAKE,'f','f')]:
+    ok,out = q(who,"select public.fitr_is_tribunee()::text || ',' || public.fitr_is_admin()::text")
+    check(f'roles for {who}', out==f"{'true' if t=='t' else 'false'},{'true' if a=='t' else 'false'}", out)
+
+# Allowlist / emails
+check('guest sees no allowlist', lst(GUEST,'allowlist')==[])
+check('Khalifah sees only own allowlist row', [r['id'] for r in lst(KHAL,'allowlist')]==['al-khal'])
+check('admin sees whole allowlist', len(lst(ADMIN,'allowlist'))==2)
+check('Khalifah cannot add to allowlist', not save(KHAL,'allowlist',{'email':'x@fiwa.sch.id','admin':True})[0])
+tg = lst(GUEST,'tribunees')
+check('guest sees roster without emails', len(tg)==2 and all('email' not in t for t in tg), tg)
+tk = {t['id']:t for t in lst(KHAL,'tribunees')}
+check('Khalifah sees own email only', tk['tri-khal'].get('email')==KHAL and 'email' not in tk['tri-ammar'])
+check('admin sees all roster emails', all('email' in t for t in lst(ADMIN,'tribunees')))
+check('direct table read blocked for anon', not q(GUEST,'select count(*) from public.fitr_records')[0])
+check('direct table read blocked for signed-in', not q(KHAL,'select count(*) from public.fitr_records')[0])
+check('direct table write blocked', not q(ADMIN,"insert into public.fitr_records(coll,id,data) values('articles','x','{}')")[0])
+
+# Profiles
+me = tk['tri-khal']
+ok,_ = save(KHAL,'tribunees',{**me,'bio':'<p>Hi</p>','photo':'https://x/p.jpg','photoAspect':0.8,'photoFit':'crop','showPhoto':True})
+check('Tribunee edits own bio and photo', ok, _)
+ok,_ = save(KHAL,'tribunees',{**me,'bio':'<p>Hi</p>','role':'Editor-in-Chief'})
+check('Tribunee cannot change own role', not ok, _)
+ok,_ = save(KHAL,'tribunees',{**tk['tri-ammar'],'bio':'hacked'})
+check('Tribunee cannot edit someone else', not ok, _)
+ok,_ = save(KHAL,'tribunees',{**me,'email':'other@fiwa.sch.id','bio':'<p>Hi</p>'})
+khal_after = [t for t in lst(KHAL,'tribunees') if t['id']=='tri-khal']
+check('Tribunee cannot move own profile to another email', khal_after and khal_after[0].get('email')==KHAL, (ok,_,khal_after))
+ok,_ = save(ADMIN,'tribunees',{**tk['tri-ammar'],'role':'Founder · Editor-in-Chief','email':ADMIN})
+check('admin edits any profile', ok, _)
+check('public user cannot add Tribunee', not save(PUB,'tribunees',{'name':'X'})[0])
+ok,out = save(ADMIN,'tribunees',{'name':'New Person','email':'New.Person@fiwa.sch.id'})
+check('admin adds Tribunee (email lowercased)', ok and json.loads(out).get('email')=='new.person@fiwa.sch.id', out)
+check('Khalifah cannot delete Tribunee', not rm(KHAL,'tribunees','tri-ammar')[0])
+
+# Articles
+check('guest cannot publish', not save(GUEST,'articles',{'title':'x'})[0])
+check('public user cannot publish', not save(PUB,'articles',{'title':'x'})[0])
+check('FIWA non-Tribunee cannot publish', not save(FIWA,'articles',{'title':'x'})[0])
+ok,out = save(KHAL,'articles',{'title':'Story','section':'external','visibility':'public','authorEmail':'spoof@x.com'})
+art = json.loads(out); check('Tribunee publishes, owner is the signed-in writer', ok and art.get('authorEmail')==KHAL, out)
+ok,out = save(KHAL,'articles',{'title':'Secret','section':'external','visibility':'fiwa'})
+fid = json.loads(out)['id']
+check('guest sees public article without writer email', [a for a in lst(GUEST,'articles') if a['id']==art['id'] and 'authorEmail' not in a]!=[])
+check('guest cannot see FIWA-only article', fid not in [a['id'] for a in lst(GUEST,'articles')])
+check('public user cannot see FIWA-only article', fid not in [a['id'] for a in lst(PUB,'articles')])
+check('FIWA user sees FIWA-only article', fid in [a['id'] for a in lst(FIWA,'articles')])
+# Internal News is always FIWA-only, even when an editor asks for Public.
+ok,out = save(KHAL,'articles',{'title':'Inside FIWA','section':'internal','visibility':'public'})
+inner = json.loads(out)
+check('Internal News is saved as FIWA-only', ok and inner.get('visibility')=='fiwa', out)
+check('guest cannot see Internal News', inner['id'] not in [a['id'] for a in lst(GUEST,'articles')])
+check('Gmail reader cannot see Internal News', inner['id'] not in [a['id'] for a in lst(PUB,'articles')])
+check('guest cannot open Internal News by id', q(GUEST, f"select coalesce(public.fitr_get('articles', '{inner['id']}')::text, 'null')")[1]=='null')
+check('FIWA reader sees Internal News', inner['id'] in [a['id'] for a in lst(FIWA,'articles')])
+ok,out = save(ADMIN,'articles',{'title':'No section','visibility':'public'})
+check('a story with no section is FIWA-only', ok and json.loads(out)['id'] not in [a['id'] for a in lst(GUEST,'articles')], out)
+ok,out = save(ADMIN,'articles',{**{k:v for k,v in art.items() if k!='authorEmail'},'title':'Story (edited)'})
+check('editing keeps original writer', ok and [a for a in lst(KHAL,'articles') if a['id']==art['id']][0].get('authorEmail')==KHAL, out)
+check('timestamps are milliseconds', isinstance(art['createdAt'],int) and art['createdAt']>1.7e12)
+
+# Featured / categories
+check('Tribunee sets front page', save(KHAL,'featured',{'articleId':art['id'],'order':0})[0])
+check('Tribunee features an Internal story', save(KHAL,'featured',{'articleId':inner['id'],'order':1})[0])
+check('guest sees only the public front-page pick', [f['articleId'] for f in lst(GUEST,'featured')]==[art['id']], lst(GUEST,'featured'))
+check('FIWA reader sees both front-page picks', len(lst(FIWA,'featured'))==2)
+check('public user cannot set front page', not save(PUB,'featured',{'articleId':art['id'],'order':0})[0])
+check('public user cannot add category', not save(PUB,'newsTabs',{'label':'X','section':'internal'})[0])
+
+# Editions / corrections
+check('Tribunee cannot add edition', not save(KHAL,'editions',{'number':6})[0])
+check('admin adds edition', save(ADMIN,'editions',{'number':6,'title':'Ed 6'})[0])
+ok,out = save(KHAL,'corrections',{'articleId':art['id'],'note':'Fixed a name'})
+check('Tribunee logs a correction when editing', ok, out)
+cid = json.loads(out)['id']
+check('Tribunee cannot edit the corrections log', not save(KHAL,'corrections',{'id':cid,'note':'changed'})[0])
+check('Tribunee cannot delete a correction', not rm(KHAL,'corrections',cid)[0])
+check('admin edits correction', save(ADMIN,'corrections',{'id':cid,'articleId':art['id'],'note':'Fixed a name.'})[0])
+check('guest reads corrections log', len(lst(GUEST,'corrections'))==1)
+ok,out = save(KHAL,'corrections',{'articleId':inner['id'],'note':'Fixed a date'})
+check('correction to Internal News is logged', ok, out)
+check('guest cannot see a correction to Internal News', len(lst(GUEST,'corrections'))==1)
+check('correction with no story is FIWA-only', save(ADMIN,'corrections',{'edition':5,'note':'Page 3 typo'})[0] and len(lst(PUB,'corrections'))==1)
+check('FIWA reader sees the whole log', len(lst(FIWA,'corrections'))==3)
+check('guest cannot see editions', lst(GUEST,'editions')==[])
+check('Gmail reader cannot see editions', lst(PUB,'editions')==[])
+check('FIWA reader sees editions', len(lst(FIWA,'editions'))==1)
+
+# Forum
+check('public user cannot post', not save(PUB,'threads',{'body':'hi','category':'general'})[0])
+check('FIWA non-Tribunee cannot post', not save(FIWA,'threads',{'body':'hi','category':'general'})[0])
+ok,out = save(KHAL,'threads',{'body':'hi','category':'general'}); post=json.loads(out)
+check('Tribunee posts general', ok, out)
+check('Tribunee cannot post announcement', not save(KHAL,'threads',{'body':'hi','category':'announcement'})[0])
+check('Tribunee cannot post pre-pinned', not save(KHAL,'threads',{'body':'hi','category':'general','pinned':True})[0])
+ok,out = save(ADMIN,'threads',{'body':'News','category':'announcement'}); ann=json.loads(out)
+check('admin posts announcement', ok, out)
+check('Tribunee cannot pin', not save(KHAL,'threads',{**post,'pinned':True})[0])
+check('admin pins', save(ADMIN,'threads',{**ann,'pinned':True})[0])
+check('guest sees no forum posts, announcements included', lst(GUEST,'threads')==[], lst(GUEST,'threads'))
+check('Gmail reader sees no forum posts', lst(PUB,'threads')==[])
+check('guest cannot open an announcement by id', q(GUEST, f"select coalesce(public.fitr_get('threads', '{ann['id']}')::text, 'null')")[1]=='null')
+check('FIWA reader sees the feed without emails', all('authorEmail' not in p for p in lst(FIWA,'threads')))
+check('FIWA non-Tribunee sees the whole feed', sorted(p['category'] for p in lst(FIWA,'threads'))==['announcement','general'])
+check('guest cannot open a general post by id', q(GUEST, f"select coalesce(public.fitr_get('threads', '{post['id']}')::text, 'null')")[1]=='null')
+check('Tribunee cannot delete admin post', not rm(KHAL,'threads',ann['id'])[0])
+check('Tribunee deletes own post', rm(KHAL,'threads',post['id'])[0])
+ok,out = save(KHAL,'threads',{'body':'again','category':'general'}); post2=json.loads(out)
+check('admin deletes anyone\'s post', rm(ADMIN,'threads',post2['id'])[0])
+check('comments collection rejected', not save(KHAL,'comments',{'body':'x'})[0])
+
+# Feedback notes
+check('guest cannot send a note', not save(GUEST,'cases',{'ref':'FTR-AAAA'})[0])
+ok,out = save(PUB,'cases',{'ref':'FTR-AAAA','kind':'mistake','showName':False,'status':'answered','submitterName':'Sam Reader','submitterEmail':PUB})
+case=json.loads(out)
+check('public user sends note; forced to Received', ok and case['status']=='received', out)
+check('sender sees own email on note', case.get('submitterEmail')==PUB)
+ok,out = save(PUB,'casemsgs',{'caseId':case['id'],'body':'The date is wrong','side':'reader','author':'Sam Reader','authorEmail':PUB})
+check('sender adds first message', ok, out)
+ok,out = save('someone@else.com','cases',{'ref':'FTR-BBBB','kind':'tip','showName':True,'submitterName':'Shown Person'})
+case2=json.loads(out)
+save('someone@else.com','casemsgs',{'caseId':case2['id'],'body':'tip','side':'reader','author':'Shown Person'})
+check('other public user cannot see Sam\'s note', case['id'] not in [c['id'] for c in lst('someone@else.com','cases')])
+check('other public user cannot see Sam\'s messages', lst('someone@else.com','casemsgs') and all(m['caseId']!=case['id'] for m in lst('someone@else.com','casemsgs')))
+check('guest sees no notes', lst(GUEST,'cases')==[] and lst(GUEST,'casemsgs')==[])
+check('FIWA non-Tribunee sees no inbox', [c['id'] for c in lst(FIWA,'cases')]==[])
+inbox = {c['id']:c for c in lst(KHAL,'cases')}
+check('Tribunee reads inbox', set(inbox)=={case['id'],case2['id']})
+check('no anonymous notes: editors see the name, from the account (no email)', inbox[case['id']].get('submitterName')=='sam' and 'submitterEmail' not in inbox[case['id']] and 'showName' not in inbox[case['id']], inbox[case['id']])
+check('the browser cannot choose the sender\'s name', inbox[case2['id']].get('submitterName')=='someone')
+m = [m for m in lst(KHAL,'casemsgs') if m['caseId']==case['id']]
+check('reader message carries the sender\'s account name, no email', m and m[0].get('author')=='sam' and 'authorEmail' not in m[0], m)
+check('Tribunee cannot reply', not save(KHAL,'casemsgs',{'caseId':case['id'],'body':'x','side':'tribune','author':'Khalifah'})[0])
+check('Tribunee cannot set status', not save(KHAL,'cases',{**inbox[case['id']],'status':'corrected'})[0])
+check('sender cannot set status', not (save(PUB,'cases',{**case,'status':'corrected'})[0] and [c for c in lst(PUB,'cases')][0]['status']=='corrected'))
+check('sender cannot reply as editors', not save(PUB,'casemsgs',{'caseId':case['id'],'body':'x','side':'tribune'})[0])
+ok,out = save(ADMIN,'casemsgs',{'caseId':case['id'],'body':'Thanks, checking','side':'tribune','author':'Ammar'})
+check('admin replies', ok, out)
+rm_ = [m for m in lst(PUB,'casemsgs') if m['side']=='tribune']
+check('reader sees reply without admin name', rm_ and 'author' not in rm_[0] and 'authorEmail' not in rm_[0], rm_)
+tm = [m for m in lst(KHAL,'casemsgs') if m['side']=='tribune']
+check('team sees which admin replied', tm and tm[0].get('author')=='Ammar', tm)
+c_admin = [c for c in lst(ADMIN,'cases') if c['id']==case['id']][0]
+ok,out = save(ADMIN,'cases',{**c_admin,'status':'corrected','closedAt':1,'closedBy':'Ammar','showName':True})
+check('admin closes note', ok and json.loads(out)['status']=='corrected', out)
+check('admin cannot change who sent the note', json.loads(out).get('submitterName')=='sam', out)
+check('closed: sender cannot add', not save(PUB,'casemsgs',{'caseId':case['id'],'body':'more','side':'reader'})[0])
+check('closed: admin cannot reply', not save(ADMIN,'casemsgs',{'caseId':case['id'],'body':'more','side':'tribune'})[0])
+c_admin = [c for c in lst(ADMIN,'cases') if c['id']==case['id']][0]
+check('closed: admin cannot change final status', not save(ADMIN,'cases',{**c_admin,'status':'checked'})[0])
+check('Tribunee cannot reopen', not save(KHAL,'cases',{**c_admin,'status':'progress'})[0])
+ok,out = save(ADMIN,'cases',{**c_admin,'status':'progress','closedAt':None,'closedBy':None})
+check('admin reopens', ok and json.loads(out)['status']=='progress', out)
+check('reopened: sender can add again', save(PUB,'casemsgs',{'caseId':case['id'],'body':'more','side':'reader'})[0])
+check('nobody deletes notes', not rm(ADMIN,'cases',case['id'])[0] and not rm(ADMIN,'casemsgs',m[0]['id'])[0])
+check('messages cannot be edited', not save(ADMIN,'casemsgs',{**m[0],'body':'rewritten'})[0])
+
+# Drafts
+ok,out = save(KHAL,'drafts',{'id':'draft-khal-new','fields':{'title':'wip'},'email':KHAL})
+check('Tribunee saves a draft', ok, out)
+check('others cannot see the draft', lst(ADMIN,'drafts')==[] and lst(GUEST,'drafts')==[])
+check('others cannot overwrite the draft', not save(ADMIN,'drafts',{'id':'draft-khal-new','fields':{}})[0])
+check('others cannot delete the draft', not rm(ADMIN,'drafts','draft-khal-new')[0])
+check('public user cannot save drafts', not save(PUB,'drafts',{'fields':{}})[0])
+check('owner deletes draft', rm(KHAL,'drafts','draft-khal-new')[0])
+
+# Student Challenge typing scores
+check('guest cannot save a score', not save(GUEST,'typing',{'wpm':50,'acc':95,'raw':55})[0])
+check('public user cannot save a score', not save(PUB,'typing',{'wpm':50,'acc':95,'raw':55})[0])
+ok,out = save(FIWA,'typing',{'id':'typ-mine','wpm':61.4,'acc':94.3,'raw':66,'name':'Ammar','email':ADMIN})
+rec = json.loads(out) if ok else {}
+check('FIWA student saves a score', ok and rec.get('wpm')==61, out)
+check('score id comes from the account, not the browser', rec.get('id','').startswith('typ-') and rec.get('id')!='typ-mine', rec)
+check('name comes from the account, not the browser', rec.get('name')=='student', rec)
+check('owner sees own email on the score', rec.get('email')==FIWA, rec)
+ok,out = save(FIWA,'typing',{'wpm':40,'acc':99,'raw':41})
+check('a slower result keeps the best', ok and json.loads(out).get('wpm')==61, out)
+ok,out = save(FIWA,'typing',{'wpm':70,'acc':96,'raw':72})
+check('a faster result replaces the best', ok and json.loads(out).get('wpm')==70, out)
+check('still one row per person', len(lst(FIWA,'typing'))==1)
+check('impossible score refused', not save(FIWA,'typing',{'wpm':400,'acc':100,'raw':400})[0])
+check('raw below wpm refused', not save(FIWA,'typing',{'wpm':120,'acc':100,'raw':20})[0])
+check('non-number score refused', not save(FIWA,'typing',{'wpm':'fast','acc':100,'raw':20})[0])
+ok,out = save(KHAL,'typing',{'wpm':55,'acc':90,'raw':60})
+check('Tribunee score uses roster name', ok and json.loads(out).get('name')=='Khalifah', out)
+check('guest cannot see the leaderboard', lst(GUEST,'typing')==[])
+check('public user cannot see the leaderboard', lst(PUB,'typing')==[])
+board = lst(KHAL,'typing')
+check('FIWA sees the whole leaderboard', len(board)==2, board)
+check('others\' emails hidden on the board', [r.get('email') for r in board if r.get('name')=='student']==[None], board)
+check('admin sees emails on the board', all('email' in r for r in lst(ADMIN,'typing')))
+sid = rec.get('id')
+check('student cannot remove a score', not rm(FIWA,'typing',sid)[0])
+check('Tribunee cannot remove a score', not rm(KHAL,'typing',sid)[0])
+check('student score not marked Tribunee', all(r['tribunee'] is False for r in board if r['name']!='Khalifah'), board)
+check('Tribunee score marked Tribunee, from the allowlist', [r['tribunee'] for r in board if r['name']=='Khalifah']==[True], board)
+check('browser cannot mark itself a Tribunee', save(FIWA,'typing',{'wpm':90,'acc':99,'raw':95,'tribunee':True})[0] and [r['tribunee'] for r in lst(KHAL,'typing') if r['name']!='Khalifah']==[False])
+check('admin removes a score', rm(ADMIN,'typing',sid)[0] and len(lst(ADMIN,'typing'))==1)
+
+# Supervisors (Nov 2026): the Principal, the CAE, the advisor
+SUP='principal@fiwa.sch.id'
+raw("""insert into public.fitr_records(coll,id,owner,data) values
+ ('allowlist','al-sup','principal@fiwa.sch.id','{"supervisor":true,"admin":true,"title":"Principal","name":"Ustadz Zul"}')""")
+ok,out = q(SUP,"select public.fitr_is_tribunee()::text || ',' || public.fitr_is_admin()::text || ',' || public.fitr_is_supervisor()::text || ',' || public.fitr_title()")
+check('supervisor is neither Tribunee nor admin, even with admin set', out=='false,false,true,Principal', out)
+ok,out = q(KHAL,"select public.fitr_is_supervisor()::text || ',' || public.fitr_title()")
+check('a Tribunee is not a supervisor', out=='false,', out)
+ok,out = q(ADMIN,"select public.fitr_title()")
+check('an admin\'s title is Admin', out=='Admin', out)
+check('supervisor cannot publish', not save(SUP,'articles',{'title':'x','section':'external'})[0])
+check('supervisor cannot post to the forum', not save(SUP,'threads',{'body':'x','category':'general'})[0])
+check('supervisor cannot change the allowlist', not save(SUP,'allowlist',{'email':'x@fiwa.sch.id','admin':True})[0])
+raw("""insert into public.fitr_records(coll,id,owner,data) values
+ ('cases','case-sup','sam@gmail.com','{"kind":"tip","status":"received","showName":false}'),
+ ('casemsgs','cm-sup','sam@gmail.com','{"caseId":"case-sup","side":"reader","body":"a tip"}')""")
+check('supervisor reads the editors\' inbox', any(c['id']=='case-sup' for c in lst(SUP,'cases')) and any(m['id']=='cm-sup' for m in lst(SUP,'casemsgs')))
+check('supervisor cannot reply to notes', not save(SUP,'casemsgs',{'caseId':'case-sup','side':'tribune','body':'hi'})[0])
+check('supervisor does not see the sender\'s email', all('submitterEmail' not in c for c in lst(SUP,'cases') if c['id']=='case-sup'))
+
+# Newsroom chat
+check('guest cannot write in the chat', not save(GUEST,'chat',{'body':'hi'})[0])
+check('public user cannot write in the chat', not save(PUB,'chat',{'body':'hi'})[0])
+check('FIWA non-Tribunee cannot write in the chat', not save(FIWA,'chat',{'body':'hi'})[0])
+ok,out = save(KHAL,'chat',{'body':'Layout is done','author':'Fake Name','title':'Principal','supervisor':True})
+m1 = json.loads(out) if ok else {}
+check('Tribunee writes in the chat', ok, out)
+check('chat name and role come from the account', m1.get('author')=='Khalifah' and m1.get('title')=='' and m1.get('supervisor') is False, m1)
+ok,out = save(SUP,'chat',{'body':'Please keep it polite.'})
+m2 = json.loads(out) if ok else {}
+check('supervisor writes in the chat with their title', ok and m2.get('title')=='Principal' and m2.get('author')=='Ustadz Zul', out)
+check('empty message refused', not save(KHAL,'chat',{'body':'   '})[0])
+check('overlong message refused', not save(KHAL,'chat',{'body':'x'*1001})[0])
+check('guest cannot read the chat', lst(GUEST,'chat')==[])
+check('public user cannot read the chat', lst(PUB,'chat')==[])
+check('FIWA non-Tribunee cannot read the chat', lst(FIWA,'chat')==[])
+check('Tribunee reads the chat', len(lst(KHAL,'chat'))==2)
+check('supervisor reads the chat', len(lst(SUP,'chat'))==2)
+check('other people\'s emails hidden in the chat', all('authorEmail' not in m for m in lst(KHAL,'chat') if m['id']!=m1.get('id')))
+check('messages cannot be edited', not save(KHAL,'chat',{**m1,'body':'changed'})[0])
+check('Tribunee cannot remove someone else\'s message', not save(KHAL,'chat',{**m2,'removed':True})[0])
+check('nobody hard-deletes a chat message', not rm(ADMIN,'chat',m1['id'])[0] and not rm(SUP,'chat',m1['id'])[0])
+ok,out = save(SUP,'chat',{**m1,'removed':True})
+check('supervisor removes a message', ok and json.loads(out).get('removed') is True and json.loads(out).get('removedTitle')=='Principal', out)
+k = [m for m in lst(KHAL,'chat') if m['id']==m1['id']][0]
+check('Tribunees see only that it was removed', k.get('removed') is True and 'body' not in k, k)
+sv = [m for m in lst(SUP,'chat') if m['id']==m1['id']][0]
+check('supervisor still sees what it said', sv.get('body')=='Layout is done', sv)
+ad = [m for m in lst(ADMIN,'chat') if m['id']==m1['id']][0]
+check('admin still sees what it said', ad.get('body')=='Layout is done', ad)
+ok,out = save(KHAL,'chat',{'body':'oops'}); m3 = json.loads(out)
+check('Tribunee removes own message', save(KHAL,'chat',{**m3,'removed':True})[0])
+
+# Change log
+check('Tribunee cannot write the change log', not save(KHAL,'changes',{'title':'x','audience':'everyone'})[0])
+check('supervisor cannot write the change log', not save(SUP,'changes',{'title':'x','audience':'everyone'})[0])
+check('unknown audience refused', not save(ADMIN,'changes',{'title':'x','audience':'secret'})[0])
+for aud in ['everyone','fiwa','tribunees','staff']:
+    ok,out = save(ADMIN,'changes',{'id':'chg-'+aud,'title':aud,'audience':aud})
+    check(f'admin writes a "{aud}" entry', ok, out)
+seen = lambda who: sorted(c['audience'] for c in lst(who,'changes'))
+check('guest sees everyone entries', seen(GUEST)==['everyone'], seen(GUEST))
+check('public user sees everyone entries', seen(PUB)==['everyone'], seen(PUB))
+check('FIWA sees everyone + fiwa', seen(FIWA)==['everyone','fiwa'], seen(FIWA))
+check('Tribunee sees up to tribunees', seen(KHAL)==['everyone','fiwa','tribunees'], seen(KHAL))
+check('supervisor sees every entry', seen(SUP)==['everyone','fiwa','staff','tribunees'], seen(SUP))
+check('admin sees every entry', seen(ADMIN)==['everyone','fiwa','staff','tribunees'], seen(ADMIN))
+check('Tribunee cannot delete an entry', not rm(KHAL,'changes','chg-fiwa')[0])
+check('admin deletes an entry', rm(ADMIN,'changes','chg-fiwa')[0])
+
+print(f'\n{fails} failed'); sys.exit(1 if fails else 0)
