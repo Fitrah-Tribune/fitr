@@ -141,3 +141,8 @@ corrections to those stories. Internal News (always), the forum feed
 - **Previews share the database.** With the variables set for Preview, a
   branch preview reads and writes the real content, so test with care. A
   second Supabase project for previews is the fix if that becomes a problem.
+
+- **One-off fixes to existing content** go in `updates/`, one dated file
+  each, because `seed-content.sql` never overwrites rows that are already
+  there. Run each new file once in the SQL Editor; they are written so a
+  second run changes nothing.

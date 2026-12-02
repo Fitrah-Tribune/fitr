@@ -5332,7 +5332,7 @@ const groupByDivision = (people) => {
    any role text customised by the tribunees themselves are preserved.
    ===================================================================== */
 
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 /* ─── THE ROSTER — EDIT THIS LIST as tribunees join or leave ───────────
    One list for both the first-time seed and the migrations.
@@ -5480,6 +5480,13 @@ const CHANGELOG_SEED = [
   "audience": "fiwa",
   "title": "Tribunees in the Typing Test",
   "body": "Tribunees can take the Typing Test too, but they don’t count towards the final ranking. They’re shown in grey where their speed puts them, and the students’ places skip them."
+ },
+ {
+  "id": "chg-2026-12-02-ed5-full",
+  "date": "2026-12-02",
+  "audience": "everyone",
+  "title": "Three Edition 5 stories in full",
+  "body": "The Houthis, Nobel Prize and Super El Niño stories from Edition 5 now have their whole text on the site, as printed. Before, they stopped partway with a note pointing to the paper."
  }
 ];
 
@@ -5726,10 +5733,16 @@ async function migrateLegacyData() {
     for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
   }
 
-  // ─── v15 → v16 (Nov 2026): change-log entries added since v15 ──────────
-  if (current < 16) {
+  // ─── v15 → v17 (Nov–Dec 2026): change-log entries added since v15 ──────
+  if (current < 17) {
     const logged = new Set((await Store.list('changes')).map(c => c.id));
     for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
+    // v17 (Dec 2026): three Edition 5 stories now have their full text.
+    const full = window.FITR_DEMO_PLACEHOLDERS || [];
+    for (const a of await Store.list('articles')) {
+      const f = full.find(x => x.id === a.id);
+      if (f && /\[Placeholder:/.test(a.body || '')) { a.body = f.body; await Store.save('articles', a); }
+    }
   }
 
   localStorage.setItem('fitrah:schemaVersion', String(SCHEMA_VERSION));
@@ -5766,9 +5779,9 @@ async function seedIfEmpty() {
   await seedDemoPlaceholders();
 }
 
-/* Placeholder articles from Edition 5 (public/fitr-demo-articles.js), so the
-   pages have something to show while the site is built. Seeded once, and
-   only into a browser with no articles of its own. Remove before launch. */
+/* The Edition 5 articles (public/fitr-demo-articles.js), for the in-browser
+   demo. Seeded once, and only into a browser with no articles of its own.
+   On Supabase the same stories come from seed-content.sql. */
 async function seedDemoArticles() {
   const demo = window.FITR_DEMO_ARTICLES;
   if (!Array.isArray(demo) || localStorage.getItem('fitrah:demoSeeded')) return;
