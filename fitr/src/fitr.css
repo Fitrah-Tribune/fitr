@@ -3522,21 +3522,10 @@ footer.tribune-footer { margin-top: 0.5rem; }
 .wx-alert-link { display: inline-block; margin-top: 0.35rem; font-size: 0.72rem; color: var(--wx-ink); text-decoration: underline; }
 
 /* ============ MORE TAB & THE TYPING TEST ============ */
-.more-card-art { display: flex; align-items: center; justify-content: center; }
-.more-keys { width: 62%; height: auto; }
-.more-keys rect { fill: none; stroke: var(--gold-soft); stroke-width: 1.6; }
-.more-keys rect.on { stroke: var(--gold); stroke-width: 1.8; }
-.more-keys rect.bar { fill: none; stroke: var(--gold); opacity: 0.8; }
-.more-keys text {
-  font-family: var(--headline); font-size: 13px; font-weight: 700;
-  fill: var(--paper-lift); text-anchor: middle;
-}
 
 /* The More page: the challenge leads, small extras in the side column. */
 .more-layout { display: grid; grid-template-columns: 2fr 1fr; gap: 2rem; align-items: start; margin-bottom: 3rem; }
 .more-lead { border-top: 3px solid var(--ink); padding-top: 1.2rem; }
-.more-lead-art { aspect-ratio: 21/8; }
-.more-lead-art .more-keys { width: auto; height: 80%; }
 .more-kicker {
   font-family: var(--ui); font-size: 0.72rem; letter-spacing: 0.18em;
   text-transform: uppercase; color: #8a6420; font-weight: 600;
