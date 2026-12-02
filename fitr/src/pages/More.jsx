@@ -13,7 +13,7 @@ export default function More() {
     <section className="page active" id="page-more">
       <div className="section-head">
         <h2>More</h2>
-        <span className="sub">— extras from the Tribune</span>
+        <span className="sub">— Miscellaneous &amp; Extra stuff</span>
       </div>
 
       <div className="more-layout">
