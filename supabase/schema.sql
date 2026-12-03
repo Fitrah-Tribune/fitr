@@ -67,9 +67,9 @@ language sql stable security definer set search_path = public as $$
       and not coalesce((data ->> 'supervisor')::boolean, false))
 $$;
 
--- A supervisor (Nov 2026): the Principal, the CAE and the Tribune's
+-- A supervisor (Nov 2026): the Mudir, the CAE and the Tribune's
 -- advisor. An allowlist entry with "supervisor": true and a "title" (their
--- named role, e.g. "Principal"). They read everything the team reads (the
+-- named role, e.g. "Mudir"). They read everything the team reads (the
 -- forum, the editors' inbox, the Newsroom chat, every change-log entry)
 -- and can remove chat messages; they don't publish or run the site.
 create or replace function public.fitr_is_supervisor() returns boolean

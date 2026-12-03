@@ -116,14 +116,14 @@ corrections to those stories. Internal News (always), the forum feed
   To make someone an admin, set `{"admin": true}`. To remove someone's
   access, delete their `allowlist` row in the Table Editor.
 
-- **Adding a supervisor** (the Principal, the CAE, the advisor): they get
+- **Adding a supervisor** (the Mudir, the CAE, the advisor): they get
   an allowlist row with `"supervisor": true`, their named role as `title`,
   and their name (they have no Tribunee profile):
 
   ```sql
   insert into public.fitr_records (coll, id, owner, data)
-  values ('allowlist', 'al-principal', 'their.email@fiwa.sch.id',
-          '{"supervisor": true, "title": "Principal", "name": "Their full name"}');
+  values ('allowlist', 'al-mudir', 'their.email@fiwa.sch.id',
+          '{"supervisor": true, "title": "Mudir", "name": "Their full name"}');
   ```
 
   A supervisor reads the forum, the editors' inbox, the Newsroom chat and

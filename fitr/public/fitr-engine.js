@@ -295,7 +295,7 @@ const Auth = {
   isFiwa()     { return this.current().tier === 'fiwa'; },
   canPost()    { return !this.isGuest(); },
 
-  // The caller's allowlist entry, or null. Supervisors (the Principal,
+  // The caller's allowlist entry, or null. Supervisors (the Mudir,
   // the CAE, the advisor) are on the allowlist with supervisor: true and a
   // title; they are not Tribunees or admins (Nov 2026).
   async _entry() {
@@ -5444,7 +5444,7 @@ const CHANGELOG_SEED = [
   "date": "2026-11-19",
   "audience": "tribunees",
   "title": "The Newsroom tab and its chat",
-  "body": "For Tribunees and supervisors, the Feedback & Corrections tab is now the Newsroom: the team chat, the editors’ inbox and the public record in one place. Your own “send a note” form is folded away at the bottom.\n\nThe Principal, the CAE and our advisor can read everything in it, including removed messages. Messages can’t be edited; you can remove your own."
+  "body": "For Tribunees and supervisors, the Feedback & Corrections tab is now the Newsroom: the team chat, the editors’ inbox and the public record in one place. Your own “send a note” form is folded away at the bottom.\n\nThe Mudir, the CAE and our advisor can read everything in it, including removed messages. Messages can’t be edited; you can remove your own."
  },
  {
   "id": "chg-2026-11-19-bios",
@@ -5458,7 +5458,7 @@ const CHANGELOG_SEED = [
   "date": "2026-11-19",
   "audience": "staff",
   "title": "Supervisor accounts",
-  "body": "The Principal, the CAE and the advisor sign in under their own named roles. They read the forum, the editors’ inbox, the Newsroom chat and every entry in this log, and can remove chat messages. They can’t publish or change the site."
+  "body": "The Mudir, the CAE and the advisor sign in under their own named roles. They read the forum, the editors’ inbox, the Newsroom chat and every entry in this log, and can remove chat messages. They can’t publish or change the site."
  },
  {
   "id": "chg-2026-11-19-log",
@@ -5495,7 +5495,7 @@ const CHANGELOG_SEED = [
    and can remove chat messages, under their own named role. Demo logins
    only; their real accounts go in people.sql. */
 const SUPERVISORS = [
-  { name: 'Demo Principal', title: 'Principal', login: 'principal' },
+  { name: 'Demo Mudir', title: 'Mudir', login: 'mudir' },
   { name: 'Demo CAE',       title: 'CAE',       login: 'cae' },
   { name: 'Demo Advisor',   title: 'Advisor',   login: 'advisor' },
 ];
@@ -5742,6 +5742,16 @@ async function migrateLegacyData() {
     for (const a of await Store.list('articles')) {
       const f = full.find(x => x.id === a.id);
       if (f && /\[Placeholder:/.test(a.body || '')) { a.body = f.body; await Store.save('articles', a); }
+    }
+    // The Principal's account is now the Mudir's (Ammar, 3 Dec 2026).
+    for (const a of await Store.list('allowlist')) {
+      if ((a.email || '').toLowerCase() === 'demo.principal@fiwa.sch.id') await Store.remove('allowlist', a.id);
+    }
+    const have = new Set((await Store.list('allowlist')).map(a => (a.email || '').toLowerCase()));
+    for (const a of rosterAllowlist()) if (a.supervisor && !have.has(a.email)) await Store.save('allowlist', a);
+    for (const c of await Store.list('changes')) {
+      const seed = CHANGELOG_SEED.find(x => x.id === c.id);
+      if (seed && /Principal/.test(c.body || '')) { c.body = seed.body; await Store.save('changes', c); }
     }
   }
 
