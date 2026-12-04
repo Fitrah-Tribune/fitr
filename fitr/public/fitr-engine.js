@@ -413,13 +413,15 @@ const toast = (msg, kind = '') => {
    ===================================================================== */
 
 const Modal = {
-  open({ title, body, foot = '', wide = false }) {
+  open({ title, body, foot = '', wide = false, fixed = false }) {
     const titleEl = $('#modal-title');
     titleEl.textContent = title;
     titleEl.style.display = title ? '' : 'none';
     $('#modal-body').innerHTML = body;
     $('#modal-foot').innerHTML = foot;
     $('#modal-shell').classList.toggle('wide', !!wide);
+    // fixed: the window keeps one size; only the list inside it scrolls.
+    $('#modal-shell').classList.toggle('fixed-size', !!fixed);
     $('#modal-backdrop').classList.add('open');
   },
   close() {
@@ -429,10 +431,96 @@ const Modal = {
       try { Editor._tribuneeState.bioEditor.destroy(); } catch (e) {}
       Editor._tribuneeState.bioEditor = null;
     }
-    $('#modal-shell').classList.remove('fullscreen');
+    $('#modal-shell').classList.remove('fullscreen', 'fixed-size');
     $('#modal-backdrop').classList.remove('open');
   }
 };
+
+/* =====================================================================
+   ARTICLE PICKER
+   A "which story?" field: a button that opens a fixed-size panel with a
+   search box and every story, newest first. The chosen id sits in a
+   hidden input with the given id, so forms read it with $('#id').value.
+   ===================================================================== */
+const ArticlePicker = {
+  html({ id, articles, selected = '', noneLabel = 'No particular story' }) {
+    const list = [...articles].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const cur = list.find(a => a.id === selected);
+    return `
+      <div class="apick" data-apick="${id}" data-none="${escapeHtml(noneLabel)}">
+        <input type="hidden" id="${id}" value="${cur ? cur.id : ''}" />
+        <button type="button" class="apick-trigger" aria-haspopup="listbox" aria-expanded="false" onclick="ArticlePicker.toggle('${id}')">
+          <span class="apick-current${cur ? '' : ' is-none'}">${escapeHtml(cur ? cur.title : noneLabel)}</span>
+          <span class="apick-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="apick-panel" hidden>
+          <input type="search" class="apick-search" placeholder="Search by title or writer" aria-label="Search stories"
+            oninput="ArticlePicker.filter('${id}', this.value)" onkeydown="ArticlePicker.key(event, '${id}')" />
+          <div class="apick-list" role="listbox">
+            <button type="button" class="apick-opt apick-none" role="option" data-id="" onclick="ArticlePicker.choose('${id}', '')">${escapeHtml(noneLabel)}</button>
+            ${list.map(a => `
+              <button type="button" class="apick-opt" role="option" data-id="${a.id}"
+                data-q="${escapeHtml(`${a.title} ${a.author || ''} ${articleKicker(a)}`.toLowerCase())}"
+                onclick="ArticlePicker.choose('${id}', '${a.id}')">
+                <span class="apick-title">${escapeHtml(a.title)}</span>
+                <span class="apick-meta">${escapeHtml(a.author || '')} · ${escapeHtml(articleKicker(a))} · ${formatDate(a.createdAt)}</span>
+              </button>`).join('')}
+            <p class="apick-empty" hidden>No stories match.</p>
+          </div>
+        </div>
+      </div>`;
+  },
+  _root(id) { return $(`[data-apick="${id}"]`); },
+  toggle(id) {
+    const root = this._root(id); if (!root) return;
+    const panel = root.querySelector('.apick-panel');
+    const opening = panel.hidden;
+    ArticlePicker.closeAll();
+    if (!opening) return;
+    panel.hidden = false;
+    root.querySelector('.apick-trigger').setAttribute('aria-expanded', 'true');
+    const cur = root.querySelector('input[type=hidden]').value;
+    root.querySelectorAll('.apick-opt').forEach(o => o.classList.toggle('is-current', o.dataset.id === cur));
+    root.querySelector('.apick-search').focus();
+    root.querySelector('.apick-opt.is-current')?.scrollIntoView({ block: 'nearest' });
+  },
+  closeAll() {
+    $$('.apick').forEach(r => {
+      r.querySelector('.apick-panel').hidden = true;
+      r.querySelector('.apick-trigger').setAttribute('aria-expanded', 'false');
+    });
+  },
+  filter(id, q) {
+    const root = this._root(id); if (!root) return;
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    root.querySelectorAll('.apick-opt').forEach(o => {
+      const hit = o.dataset.id === '' ? !words.length : words.every(w => o.dataset.q.includes(w));
+      o.hidden = !hit;
+      if (hit && o.dataset.id) shown++;
+    });
+    root.querySelector('.apick-empty').hidden = shown > 0 || !words.length;
+  },
+  key(e, id) {
+    if (e.key === 'Escape') { e.preventDefault(); this.closeAll(); this._root(id)?.querySelector('.apick-trigger').focus(); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const first = [...this._root(id).querySelectorAll('.apick-opt')].find(o => !o.hidden);
+      if (first) this.choose(id, first.dataset.id);
+    }
+  },
+  choose(id, articleId) {
+    const root = this._root(id); if (!root) return;
+    root.querySelector('input[type=hidden]').value = articleId;
+    const opt = [...root.querySelectorAll('.apick-opt')].find(o => o.dataset.id === articleId);
+    const label = root.querySelector('.apick-current');
+    label.textContent = articleId && opt ? opt.querySelector('.apick-title').textContent : root.dataset.none;
+    label.classList.toggle('is-none', !articleId);
+    this.closeAll();
+    root.querySelector('.apick-trigger').focus();
+  }
+};
+document.addEventListener('click', (e) => { if (!e.target.closest('.apick')) ArticlePicker.closeAll(); });
 
 /* =====================================================================
    ROUTER
@@ -1931,20 +2019,22 @@ const Editor = {
       .filter(f => articles.some(a => a.id === f.articleId));
     const ids = featured.map(f => f.articleId);
     this._feat = { lead: ids[0] || null, sides: ids.slice(1, 3) };
-    // Stories already on the front page come first, then the newest.
-    const rank = (a) => { const i = ids.indexOf(a.id); return i < 0 ? 99 : i; };
-    const list = [...articles].sort((a, b) => rank(a) - rank(b) || (b.createdAt || 0) - (a.createdAt || 0));
+    // Newest first; the box at the top shows what's on the front page now.
+    const list = [...articles].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     Modal.open({
       title: 'Front page stories',
       body: `
         <div class="field-hint" style="margin-bottom: 0.6rem;">Choose one <strong>lead</strong> story (the big one) and up to two <strong>side</strong> stories.</div>
         <div class="feat-pick-summary" id="feat-pick-summary"></div>
+        <input type="search" class="apick-search feat-pick-search" placeholder="Search by title or writer" aria-label="Search stories"
+          oninput="Editor.filterFeatPicker(this.value)" />
         <div class="feat-pick-list">
           ${list.map(a => `
-            <div class="feat-pick-row" data-feat-row="${a.id}">
+            <div class="feat-pick-row" data-feat-row="${a.id}"
+              data-q="${escapeHtml(`${a.title} ${a.author || ''} ${articleKicker(a)}`.toLowerCase())}">
               <div class="feat-pick-text">
                 <div class="feat-pick-title">${escapeHtml(a.title)}</div>
-                <div class="feat-pick-meta">By ${escapeHtml(a.author)} · ${escapeHtml(articleKicker(a))}</div>
+                <div class="feat-pick-meta">By ${escapeHtml(a.author)} · ${escapeHtml(articleKicker(a))} · ${formatDate(a.createdAt)}</div>
               </div>
               <div class="desk-seg feat-pick-seg" role="group" aria-label="Place on the front page">
                 <button type="button" data-role="lead" onclick="Editor.setFeatureRole('${a.id}', 'lead')">Lead</button>
@@ -1953,14 +2043,28 @@ const Editor = {
               </div>
             </div>
           `).join('')}
+          <p class="apick-empty" hidden>No stories match.</p>
         </div>
       `,
       foot: `
         <button class="btn-ghost" onclick="Modal.close()">Cancel</button>
         <button class="btn-navy" onclick="Editor.saveFeatured()">Save</button>
-      `
+      `,
+      fixed: true
     });
     this._drawFeatPicker(list);
+  },
+
+  filterFeatPicker(q) {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    $$('#modal-body [data-feat-row]').forEach(r => {
+      const hit = words.every(w => r.dataset.q.includes(w));
+      r.hidden = !hit;
+      if (hit) shown++;
+    });
+    const empty = $('#modal-body .feat-pick-list .apick-empty');
+    if (empty) empty.hidden = shown > 0;
   },
 
   setFeatureRole(id, role) {
@@ -4893,11 +4997,8 @@ Pages.corrections = {
         <div class="fc-q">What is it?</div>
         <div class="fc-kinds">${Object.entries(NOTE_KINDS).map(([k, label]) =>
           `<button type="button" class="${this.state.kind === k ? 'active' : ''}" onclick="Pages.corrections.setKind('${k}')">${label}</button>`).join('')}</div>
-        <label class="fc-q" for="fc-article">Which story? (optional)</label>
-        <select id="fc-article">
-          <option value="">No particular story</option>
-          ${articles.map(a => `<option value="${a.id}" ${this.state.articleId === a.id ? 'selected' : ''}>${escapeHtml(a.title)}</option>`).join('')}
-        </select>
+        <div class="fc-q">Which story? (optional)</div>
+        ${ArticlePicker.html({ id: 'fc-article', articles, selected: this.state.articleId })}
         <label class="fc-q" for="fc-body">Your note</label>
         <textarea class="fc-body" id="fc-body" maxlength="3000" placeholder="${placeholder}"></textarea>
         <p class="fc-showname"><span><b>The editors see your name</b><br>So they know who to reply to. Your name is never published.</span></p>
@@ -5394,7 +5495,7 @@ const groupByDivision = (people) => {
    any role text customised by the tribunees themselves are preserved.
    ===================================================================== */
 
-const SCHEMA_VERSION = 18;
+const SCHEMA_VERSION = 19;
 
 /* ─── THE ROSTER — EDIT THIS LIST as tribunees join or leave ───────────
    One list for both the first-time seed and the migrations.
@@ -5555,7 +5656,14 @@ const CHANGELOG_SEED = [
   "date": "2026-12-04",
   "audience": "tribunees",
   "title": "Choose the front page’s lead story",
-  "body": "On the front page, “+ Feature Article” now gives each story its own Lead, Side and Off switch. You choose the lead story yourself and up to two side stories. Before, the lead was whichever ticked story came first in the list."
+  "body": "On the front page, “+ Feature Article” now gives each story its own Lead, Side and Off switch. You choose the lead story yourself and up to two side stories. Before, the lead was whichever ticked story came first in the list. The window stays one size, lists stories newest first, and has a search box."
+ },
+ {
+  "id": "chg-2026-12-04-story-search",
+  "date": "2026-12-04",
+  "audience": "everyone",
+  "title": "Search for a story when you send a note",
+  "body": "When you send the editors a note, “Which story?” now opens a list you can search by title or writer, with the newest stories first."
  }
 ];
 
@@ -5824,9 +5932,10 @@ async function migrateLegacyData() {
     }
   }
 
-  // ─── v17 → v18 (Dec 2026) ─────────────────────────────────────────────
-  if (current < 18) {
-    // v18 (Dec 2026): the change-log entry for choosing the lead story.
+  // ─── v17 → v19 (Dec 2026) ─────────────────────────────────────────────
+  if (current < 19) {
+    // v18–19 (Dec 2026): change-log entries for choosing the lead story
+    // and for the searchable story picker.
     const logged = new Set((await Store.list('changes')).map(c => c.id));
     for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
   }
