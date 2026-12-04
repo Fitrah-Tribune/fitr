@@ -213,7 +213,7 @@ forum, feedback, corrections, or profiles must keep all of them. Enforce them
 Tribunee and admin come from the `allowlist` collection
 (`Auth.isTribunee()`, `Auth.isAdmin()`). Admins: Ammar, Aldebaraan, Fathan.
 
-**Supervisors (decided by Ammar, Nov 2026):** the Principal, the CAE and
+**Supervisors (decided by Ammar, Nov 2026):** the Mudir, the CAE and
 the advisor. An allowlist entry with `supervisor: true`, a `title` (their
 named role, shown beside their name) and a `name`. They read everything
 the team reads (the forum, the editors' inbox, the Newsroom chat, every
@@ -287,7 +287,7 @@ News stories an editor made Public, and the corrections to those stories.
   sees only "Message removed by …".
 - Opening hours (for the chat and the whole site, following the school's
   rules) are planned but not set yet (Ammar, Nov 2026: after talking to
-  the Principal).
+  the Mudir).
 
 **Change log** (`changes`): admins write entries, each for one audience:
 everyone, FIWA accounts, Tribunees, or supervisors & admins. Each rank

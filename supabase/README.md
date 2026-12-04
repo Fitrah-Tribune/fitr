@@ -116,14 +116,14 @@ corrections to those stories. Internal News (always), the forum feed
   To make someone an admin, set `{"admin": true}`. To remove someone's
   access, delete their `allowlist` row in the Table Editor.
 
-- **Adding a supervisor** (the Principal, the CAE, the advisor): they get
+- **Adding a supervisor** (the Mudir, the CAE, the advisor): they get
   an allowlist row with `"supervisor": true`, their named role as `title`,
   and their name (they have no Tribunee profile):
 
   ```sql
   insert into public.fitr_records (coll, id, owner, data)
-  values ('allowlist', 'al-principal', 'their.email@fiwa.sch.id',
-          '{"supervisor": true, "title": "Principal", "name": "Their full name"}');
+  values ('allowlist', 'al-mudir', 'their.email@fiwa.sch.id',
+          '{"supervisor": true, "title": "Mudir", "name": "Their full name"}');
   ```
 
   A supervisor reads the forum, the editors' inbox, the Newsroom chat and
@@ -141,3 +141,8 @@ corrections to those stories. Internal News (always), the forum feed
 - **Previews share the database.** With the variables set for Preview, a
   branch preview reads and writes the real content, so test with care. A
   second Supabase project for previews is the fix if that becomes a problem.
+
+- **One-off fixes to existing content** go in `updates/`, one dated file
+  each, because `seed-content.sql` never overwrites rows that are already
+  there. Run each new file once in the SQL Editor; they are written so a
+  second run changes nothing.

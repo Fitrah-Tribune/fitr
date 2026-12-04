@@ -238,12 +238,12 @@ check('Tribunee score marked Tribunee, from the allowlist', [r['tribunee'] for r
 check('browser cannot mark itself a Tribunee', save(FIWA,'typing',{'wpm':90,'acc':99,'raw':95,'tribunee':True})[0] and [r['tribunee'] for r in lst(KHAL,'typing') if r['name']!='Khalifah']==[False])
 check('admin removes a score', rm(ADMIN,'typing',sid)[0] and len(lst(ADMIN,'typing'))==1)
 
-# Supervisors (Nov 2026): the Principal, the CAE, the advisor
-SUP='principal@fiwa.sch.id'
+# Supervisors (Nov 2026): the Mudir, the CAE, the advisor
+SUP='demo.mudir@fiwa.sch.id'
 raw("""insert into public.fitr_records(coll,id,owner,data) values
- ('allowlist','al-sup','principal@fiwa.sch.id','{"supervisor":true,"admin":true,"title":"Principal","name":"Ustadz Zul"}')""")
+ ('allowlist','al-sup','demo.mudir@fiwa.sch.id','{"supervisor":true,"admin":true,"title":"Mudir","name":"Ustadz Zul"}')""")
 ok,out = q(SUP,"select public.fitr_is_tribunee()::text || ',' || public.fitr_is_admin()::text || ',' || public.fitr_is_supervisor()::text || ',' || public.fitr_title()")
-check('supervisor is neither Tribunee nor admin, even with admin set', out=='false,false,true,Principal', out)
+check('supervisor is neither Tribunee nor admin, even with admin set', out=='false,false,true,Mudir', out)
 ok,out = q(KHAL,"select public.fitr_is_supervisor()::text || ',' || public.fitr_title()")
 check('a Tribunee is not a supervisor', out=='false,', out)
 ok,out = q(ADMIN,"select public.fitr_title()")
@@ -262,13 +262,13 @@ check('supervisor does not see the sender\'s email', all('submitterEmail' not in
 check('guest cannot write in the chat', not save(GUEST,'chat',{'body':'hi'})[0])
 check('public user cannot write in the chat', not save(PUB,'chat',{'body':'hi'})[0])
 check('FIWA non-Tribunee cannot write in the chat', not save(FIWA,'chat',{'body':'hi'})[0])
-ok,out = save(KHAL,'chat',{'body':'Layout is done','author':'Fake Name','title':'Principal','supervisor':True})
+ok,out = save(KHAL,'chat',{'body':'Layout is done','author':'Fake Name','title':'Mudir','supervisor':True})
 m1 = json.loads(out) if ok else {}
 check('Tribunee writes in the chat', ok, out)
 check('chat name and role come from the account', m1.get('author')=='Khalifah' and m1.get('title')=='' and m1.get('supervisor') is False, m1)
 ok,out = save(SUP,'chat',{'body':'Please keep it polite.'})
 m2 = json.loads(out) if ok else {}
-check('supervisor writes in the chat with their title', ok and m2.get('title')=='Principal' and m2.get('author')=='Ustadz Zul', out)
+check('supervisor writes in the chat with their title', ok and m2.get('title')=='Mudir' and m2.get('author')=='Ustadz Zul', out)
 check('empty message refused', not save(KHAL,'chat',{'body':'   '})[0])
 check('overlong message refused', not save(KHAL,'chat',{'body':'x'*1001})[0])
 check('guest cannot read the chat', lst(GUEST,'chat')==[])
@@ -281,7 +281,7 @@ check('messages cannot be edited', not save(KHAL,'chat',{**m1,'body':'changed'})
 check('Tribunee cannot remove someone else\'s message', not save(KHAL,'chat',{**m2,'removed':True})[0])
 check('nobody hard-deletes a chat message', not rm(ADMIN,'chat',m1['id'])[0] and not rm(SUP,'chat',m1['id'])[0])
 ok,out = save(SUP,'chat',{**m1,'removed':True})
-check('supervisor removes a message', ok and json.loads(out).get('removed') is True and json.loads(out).get('removedTitle')=='Principal', out)
+check('supervisor removes a message', ok and json.loads(out).get('removed') is True and json.loads(out).get('removedTitle')=='Mudir', out)
 k = [m for m in lst(KHAL,'chat') if m['id']==m1['id']][0]
 check('Tribunees see only that it was removed', k.get('removed') is True and 'body' not in k, k)
 sv = [m for m in lst(SUP,'chat') if m['id']==m1['id']][0]

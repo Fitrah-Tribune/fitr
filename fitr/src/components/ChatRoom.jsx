@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 // The Newsroom chat (Nov 2026): one room for the Tribunees, read by the
-// supervisors (the Principal, the CAE and the advisor). It sits at the top
+// supervisors (the Mudir, the CAE and the advisor). It sits at the top
 // of the Newsroom tab (Feedback.jsx); /chat sends people there.
 // Messages can't be edited. A removed message stays on record: supervisors
 // and admins still see what it said; everyone else sees only that it was
@@ -73,7 +73,7 @@ export default function ChatRoom({ who }) {
   return (
     <div className="chat">
       <p className="chat-note">
-        <strong>Supervised.</strong> The Principal, the CAE and our advisor can read everything here,
+        <strong>Supervised.</strong> The Mudir, the CAE and our advisor can read everything here,
         including messages that were removed. Write as you would in class.
       </p>
 

@@ -3522,21 +3522,10 @@ footer.tribune-footer { margin-top: 0.5rem; }
 .wx-alert-link { display: inline-block; margin-top: 0.35rem; font-size: 0.72rem; color: var(--wx-ink); text-decoration: underline; }
 
 /* ============ MORE TAB & THE TYPING TEST ============ */
-.more-card-art { display: flex; align-items: center; justify-content: center; }
-.more-keys { width: 62%; height: auto; }
-.more-keys rect { fill: none; stroke: var(--gold-soft); stroke-width: 1.6; }
-.more-keys rect.on { stroke: var(--gold); stroke-width: 1.8; }
-.more-keys rect.bar { fill: none; stroke: var(--gold); opacity: 0.8; }
-.more-keys text {
-  font-family: var(--headline); font-size: 13px; font-weight: 700;
-  fill: var(--paper-lift); text-anchor: middle;
-}
 
 /* The More page: the challenge leads, small extras in the side column. */
 .more-layout { display: grid; grid-template-columns: 2fr 1fr; gap: 2rem; align-items: start; margin-bottom: 3rem; }
 .more-lead { border-top: 3px solid var(--ink); padding-top: 1.2rem; }
-.more-lead-art { aspect-ratio: 21/8; }
-.more-lead-art .more-keys { width: auto; height: 80%; }
 .more-kicker {
   font-family: var(--ui); font-size: 0.72rem; letter-spacing: 0.18em;
   text-transform: uppercase; color: #8a6420; font-weight: 600;
@@ -3793,3 +3782,78 @@ footer.tribune-footer { margin-top: 0.5rem; }
   .tribune-band .btn-ghost, .tribune-band .btn-signout { padding: 0.35rem 0.5rem; letter-spacing: 0.08em; }
   .tribune-band .tabs-user .btn-signout { margin-left: auto; }
 }
+
+/* ── Front page picker (Editor.featureArticle) ─────────────────────── */
+.feat-pick-summary {
+  border: 1px solid var(--rule); background: var(--paper-deep);
+  padding: 0.6rem 0.75rem; margin-bottom: 0.9rem;
+  font-family: var(--ui); font-size: 0.85rem; color: var(--ink); display: grid; gap: 0.25rem;
+}
+.feat-pick-summary > div { display: grid; grid-template-columns: 3.4rem 1fr; align-items: baseline; }
+.feat-pick-label {
+  display: inline-block; font-size: 0.7rem; font-weight: 600;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #8a6420;
+}
+.feat-pick-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.feat-pick-row {
+  display: flex; align-items: center; gap: 0.8rem; padding: 0.6rem;
+  border: 1px solid var(--rule); background: var(--paper-lift);
+}
+.feat-pick-row.is-lead { border-color: var(--navy); background: var(--paper-deep); box-shadow: inset 3px 0 0 var(--navy); }
+.feat-pick-row.is-side { background: var(--paper-deep); }
+.feat-pick-text { flex: 1; min-width: 0; }
+.feat-pick-title { font-family: var(--headline); font-weight: 700; color: var(--ink); }
+.feat-pick-meta { font-family: var(--ui); font-size: 0.78rem; color: var(--ink-muted); margin-top: 0.2rem; }
+.feat-pick-seg { flex: none; }
+.feat-pick-seg button { flex: none; padding: 0.4rem 0.7rem; }
+@media (max-width: 560px) {
+  .feat-pick-row { flex-direction: column; align-items: stretch; }
+  .feat-pick-seg button { flex: 1; }
+}
+
+/* ── Article picker (ArticlePicker in the engine) ──────────────────── */
+.apick { position: relative; }
+.apick-trigger {
+  width: 100%; display: flex; align-items: center; gap: 0.6rem; text-align: left;
+  font-family: var(--ui); font-size: 0.95rem; color: var(--ink); cursor: pointer;
+  background: var(--paper); border: 1px solid var(--rule); border-radius: 2px; padding: 0.7rem 0.85rem;
+}
+.apick-trigger:hover, .apick-trigger[aria-expanded="true"] { border-color: var(--navy); }
+.apick-current { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apick-current.is-none { color: var(--ink-muted); }
+.apick-caret { color: var(--ink-muted); font-size: 0.8rem; }
+.apick-panel {
+  position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px);
+  background: var(--paper-lift); border: 1px solid var(--navy); border-radius: 2px;
+  box-shadow: 0 12px 30px rgba(15, 33, 56, 0.18);
+  display: flex; flex-direction: column;
+}
+.apick-panel[hidden] { display: none; }
+.apick-search {
+  width: 100%; box-sizing: border-box; font-family: var(--ui); font-size: 0.92rem; color: var(--ink);
+  background: var(--paper); border: none; border-bottom: 1px solid var(--rule); padding: 0.7rem 0.85rem;
+}
+.apick-search:focus { outline: none; background: var(--paper-lift); }
+/* One fixed height, so the panel doesn't jump while you search. */
+.apick-list { height: 320px; overflow-y: auto; overscroll-behavior: contain; }
+.apick-opt {
+  display: block; width: 100%; text-align: left; cursor: pointer; background: none;
+  border: none; border-bottom: 1px solid var(--rule); padding: 0.6rem 0.85rem;
+}
+.apick-opt[hidden] { display: none; }
+.apick-opt:hover, .apick-opt:focus-visible { background: var(--paper-deep); outline: none; }
+.apick-opt.is-current { box-shadow: inset 3px 0 0 var(--navy); background: var(--paper-deep); }
+.apick-none { font-family: var(--ui); font-size: 0.88rem; color: var(--ink-muted); }
+.apick-title { display: block; font-family: var(--headline); font-weight: 700; font-size: 0.95rem; color: var(--ink); line-height: 1.3; }
+.apick-meta { display: block; font-family: var(--ui); font-size: 0.75rem; color: var(--ink-muted); margin-top: 0.15rem; }
+.apick-empty { font-family: var(--article); font-style: italic; color: var(--ink-muted); padding: 1rem 0.85rem; margin: 0; }
+.apick-empty[hidden] { display: none; }
+
+/* A modal that keeps one size (Modal.open({ fixed: true })): only its list scrolls. */
+.modal.fixed-size { height: min(680px, calc(100vh - 4rem)); display: flex; flex-direction: column; overflow: hidden; }
+.modal.fixed-size .modal-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.modal.fixed-size .feat-pick-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
+.feat-pick-search { border: 1px solid var(--rule); border-radius: 2px; margin-bottom: 0.7rem; flex: none; }
+.feat-pick-search:focus { border-color: var(--navy); }
+.feat-pick-row[hidden] { display: none; }
+.feat-pick-summary, .modal.fixed-size .field-hint { flex: none; }
