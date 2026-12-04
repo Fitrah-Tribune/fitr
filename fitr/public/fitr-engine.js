@@ -1920,28 +1920,39 @@ const Editor = {
   },
 
   /* Featured (home) ──────────────────── */
+  /* The front page has one lead story and up to two side stories. Each
+     story in the picker gets its own Lead / Side / Off switch, so the
+     editor chooses the lead directly (the list order no longer decides). */
   async featureArticle() {
     if (!(await Auth.isTribunee())) { toast('Only Tribunees can change the front page', 'error'); return; }
     const articles = await listVisibleArticles();
     if (!articles.length) { toast('No articles to feature yet', 'error'); return; }
-    const featured = await Store.list('featured');
+    const featured = (await Store.list('featured')).sort((a, b) => a.order - b.order)
+      .filter(f => articles.some(a => a.id === f.articleId));
+    const ids = featured.map(f => f.articleId);
+    this._feat = { lead: ids[0] || null, sides: ids.slice(1, 3) };
+    // Stories already on the front page come first, then the newest.
+    const rank = (a) => { const i = ids.indexOf(a.id); return i < 0 ? 99 : i; };
+    const list = [...articles].sort((a, b) => rank(a) - rank(b) || (b.createdAt || 0) - (a.createdAt || 0));
     Modal.open({
-      title: 'Feature articles on Front Page',
+      title: 'Front page stories',
       body: `
-        <div class="field-hint" style="margin-bottom: 1rem;">Select up to 3 articles. The first appears as the lead, the next two as side features.</div>
-        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
-          ${articles.map(a => {
-            const fIdx = featured.findIndex(f => f.articleId === a.id);
-            return `
-              <label style="display: flex; gap: 0.7rem; padding: 0.6rem; border: 1px solid var(--rule); border-radius: 2px; cursor: pointer; background: ${fIdx >= 0 ? 'var(--paper-deep)' : 'var(--paper-lift)'};">
-                <input type="checkbox" data-article-id="${a.id}" ${fIdx >= 0 ? 'checked' : ''} style="width: auto;" />
-                <div style="flex: 1;">
-                  <div style="font-family: var(--headline); font-weight: 700; color: var(--ink);">${escapeHtml(a.title)}</div>
-                  <div style="font-size: 0.78rem; color: var(--ink-muted); margin-top: 0.2rem;">By ${escapeHtml(a.author)} · ${escapeHtml(articleKicker(a))}</div>
-                </div>
-              </label>
-            `;
-          }).join('')}
+        <div class="field-hint" style="margin-bottom: 0.6rem;">Choose one <strong>lead</strong> story (the big one) and up to two <strong>side</strong> stories.</div>
+        <div class="feat-pick-summary" id="feat-pick-summary"></div>
+        <div class="feat-pick-list">
+          ${list.map(a => `
+            <div class="feat-pick-row" data-feat-row="${a.id}">
+              <div class="feat-pick-text">
+                <div class="feat-pick-title">${escapeHtml(a.title)}</div>
+                <div class="feat-pick-meta">By ${escapeHtml(a.author)} · ${escapeHtml(articleKicker(a))}</div>
+              </div>
+              <div class="desk-seg feat-pick-seg" role="group" aria-label="Place on the front page">
+                <button type="button" data-role="lead" onclick="Editor.setFeatureRole('${a.id}', 'lead')">Lead</button>
+                <button type="button" data-role="side" onclick="Editor.setFeatureRole('${a.id}', 'side')">Side</button>
+                <button type="button" data-role="off" onclick="Editor.setFeatureRole('${a.id}', 'off')">Off</button>
+              </div>
+            </div>
+          `).join('')}
         </div>
       `,
       foot: `
@@ -1949,21 +1960,72 @@ const Editor = {
         <button class="btn-navy" onclick="Editor.saveFeatured()">Save</button>
       `
     });
+    this._drawFeatPicker(list);
+  },
+
+  setFeatureRole(id, role) {
+    const f = this._feat;
+    if (!f) return;
+    const wasLead = f.lead === id;
+    const wasSide = f.sides.includes(id);
+    if (role === 'lead') {
+      if (wasLead) return;
+      const oldLead = f.lead;
+      f.sides = f.sides.filter(x => x !== id);
+      f.lead = id;
+      // The story that was the lead moves to the side when there's room.
+      if (oldLead && f.sides.length < 2) f.sides.push(oldLead);
+    } else if (role === 'side') {
+      if (wasSide) return;
+      if (!wasLead && f.sides.length >= 2) { toast('There are only two side spots. Set one to Off first.', 'error'); return; }
+      if (wasLead) f.lead = null;
+      f.sides.push(id);
+    } else {
+      if (wasLead) f.lead = null;
+      f.sides = f.sides.filter(x => x !== id);
+    }
+    this._drawFeatPicker();
+  },
+
+  async _drawFeatPicker(list) {
+    const f = this._feat;
+    if (!f) return;
+    $$('#modal-body [data-feat-row]').forEach(row => {
+      const id = row.dataset.featRow;
+      const role = f.lead === id ? 'lead' : f.sides.includes(id) ? 'side' : 'off';
+      row.classList.toggle('is-lead', role === 'lead');
+      row.classList.toggle('is-side', role === 'side');
+      row.querySelectorAll('button[data-role]').forEach(b => {
+        const on = b.dataset.role === role;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    });
+    const title = (id) => {
+      const row = $(`#modal-body [data-feat-row="${id}"] .feat-pick-title`);
+      return row ? row.textContent : '';
+    };
+    const sum = $('#feat-pick-summary');
+    if (sum) {
+      sum.innerHTML = `
+        <div><span class="feat-pick-label">Lead</span> ${f.lead ? escapeHtml(title(f.lead)) : '<em>None chosen</em>'}</div>
+        <div><span class="feat-pick-label">Side</span> ${f.sides.length ? f.sides.map(id => escapeHtml(title(id))).join(' · ') : '<em>None</em>'}</div>
+      `;
+    }
   },
 
   async saveFeatured() {
     if (!(await Auth.isTribunee())) { toast('Only Tribunees can change the front page', 'error'); return; }
-    const checked = $$('#modal-body input[data-article-id]:checked').map(c => c.dataset.articleId);
-    if (checked.length > 3) {
-      toast('Pick up to 3 articles', 'error');
-      return;
-    }
+    const f = this._feat || { lead: null, sides: [] };
+    if (!f.lead && f.sides.length) { toast('Choose a lead story first', 'error'); return; }
+    const picks = [f.lead, ...f.sides].filter(Boolean).slice(0, 3);
     const existing = await Store.list('featured');
-    for (const f of existing) await Store.remove('featured', f.id);
+    for (const x of existing) await Store.remove('featured', x.id);
     let order = 0;
-    for (const articleId of checked) {
+    for (const articleId of picks) {
       await Store.save('featured', { articleId, order: order++ });
     }
+    this._feat = null;
     Modal.close();
     Pages.home.render();
     toast('Front page updated', 'success');
@@ -5332,7 +5394,7 @@ const groupByDivision = (people) => {
    any role text customised by the tribunees themselves are preserved.
    ===================================================================== */
 
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 
 /* ─── THE ROSTER — EDIT THIS LIST as tribunees join or leave ───────────
    One list for both the first-time seed and the migrations.
@@ -5487,6 +5549,13 @@ const CHANGELOG_SEED = [
   "audience": "everyone",
   "title": "Three Edition 5 stories in full",
   "body": "The Houthis, Nobel Prize and Super El Niño stories from Edition 5 now have their whole text on the site, as printed. Before, they stopped partway with a note pointing to the paper."
+ },
+ {
+  "id": "chg-2026-12-04-front-page-lead",
+  "date": "2026-12-04",
+  "audience": "tribunees",
+  "title": "Choose the front page’s lead story",
+  "body": "On the front page, “+ Feature Article” now gives each story its own Lead, Side and Off switch. You choose the lead story yourself and up to two side stories. Before, the lead was whichever ticked story came first in the list."
  }
 ];
 
@@ -5753,6 +5822,13 @@ async function migrateLegacyData() {
       const seed = CHANGELOG_SEED.find(x => x.id === c.id);
       if (seed && /Principal/.test(c.body || '')) { c.body = seed.body; await Store.save('changes', c); }
     }
+  }
+
+  // ─── v17 → v18 (Dec 2026) ─────────────────────────────────────────────
+  if (current < 18) {
+    // v18 (Dec 2026): the change-log entry for choosing the lead story.
+    const logged = new Set((await Store.list('changes')).map(c => c.id));
+    for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
   }
 
   localStorage.setItem('fitrah:schemaVersion', String(SCHEMA_VERSION));

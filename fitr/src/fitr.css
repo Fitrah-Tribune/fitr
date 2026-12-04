@@ -3782,3 +3782,31 @@ footer.tribune-footer { margin-top: 0.5rem; }
   .tribune-band .btn-ghost, .tribune-band .btn-signout { padding: 0.35rem 0.5rem; letter-spacing: 0.08em; }
   .tribune-band .tabs-user .btn-signout { margin-left: auto; }
 }
+
+/* ── Front page picker (Editor.featureArticle) ─────────────────────── */
+.feat-pick-summary {
+  border: 1px solid var(--rule); background: var(--paper-deep);
+  padding: 0.6rem 0.75rem; margin-bottom: 0.9rem;
+  font-family: var(--ui); font-size: 0.85rem; color: var(--ink); display: grid; gap: 0.25rem;
+}
+.feat-pick-summary > div { display: grid; grid-template-columns: 3.4rem 1fr; align-items: baseline; }
+.feat-pick-label {
+  display: inline-block; font-size: 0.7rem; font-weight: 600;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #8a6420;
+}
+.feat-pick-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.feat-pick-row {
+  display: flex; align-items: center; gap: 0.8rem; padding: 0.6rem;
+  border: 1px solid var(--rule); background: var(--paper-lift);
+}
+.feat-pick-row.is-lead { border-color: var(--navy); background: var(--paper-deep); box-shadow: inset 3px 0 0 var(--navy); }
+.feat-pick-row.is-side { background: var(--paper-deep); }
+.feat-pick-text { flex: 1; min-width: 0; }
+.feat-pick-title { font-family: var(--headline); font-weight: 700; color: var(--ink); }
+.feat-pick-meta { font-family: var(--ui); font-size: 0.78rem; color: var(--ink-muted); margin-top: 0.2rem; }
+.feat-pick-seg { flex: none; }
+.feat-pick-seg button { flex: none; padding: 0.4rem 0.7rem; }
+@media (max-width: 560px) {
+  .feat-pick-row { flex-direction: column; align-items: stretch; }
+  .feat-pick-seg button { flex: 1; }
+}
