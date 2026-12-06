@@ -69,9 +69,11 @@ corrections to those stories. Internal News (always), the forum feed
 
 4. **Allow the site's addresses.** Go to Authentication, then URL
    Configuration.
-   - Set the Site URL to `https://fitrahtribune.pages.dev`, or the real
-     domain once there is one.
-   - Under Redirect URLs, add these three:
+   - Set the Site URL to `https://fitr.fiwa.sch.id` (the school address,
+     Dec 2026). Supabase sends people here when it doesn't recognise
+     where they came from, and students' Chromebooks block pages.dev.
+   - Under Redirect URLs, add these four:
+     - `https://fitr.fiwa.sch.id/**`
      - `https://fitrahtribune.pages.dev/**`
      - `https://*.fitrahtribune.pages.dev/**` (branch previews)
      - `http://localhost:5173/**` (`npm run dev`)
