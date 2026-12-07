@@ -32,7 +32,7 @@ export default function Closed({ access }) {
         </p>
         {access.signedIn ? (
           <p className="closed-who">
-            You’re signed in as <b>{F.Auth.current().email}</b>, which isn’t on the testers’ list.
+            <span>You’re signed in as <b>{F.Auth.current().email}</b>, which isn’t on the testers’ list.</span>
             <button className="btn-ghost" onClick={() => F.SignIn.signOut()}>Sign out</button>
           </p>
         ) : (
