@@ -222,6 +222,30 @@ const pickDriver = (window.FITR_BACKEND || Promise.resolve(null)).then(client =>
   supabaseDriver.client = client;
   return supabaseDriver;
 });
+/* Opening hours (Ammar, Dec 2026), Jakarta time. The database has the
+   same list (fitr_open_now in schema.sql); this one is for the screens. */
+const OPEN_HOURS = [['09:30', '10:00'], ['12:30', '14:10'], ['15:30', '17:50'], ['20:00', '21:00']];
+const jakartaNow = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 19);
+const openAt = (hhmm) => OPEN_HOURS.some(([a, b]) => hhmm >= a && hhmm < b);
+
+async function demoAccess() {
+  const d = localStorageDriver;
+  const settings = d._read('settings').find(x => x.id === 'site') || { gate: 'open', hours: false };
+  const u = await d.getCurrentUser();
+  const email = (u && u.email || '').toLowerCase();
+  const allow = d._read('allowlist').find(a => (a.email || '').toLowerCase() === email);
+  const staff = allow && (allow.admin || allow.supervisor);
+  const now = jakartaNow();
+  let gate = '';
+  if (!staff) {
+    const inList = allow || (email.endsWith('@fiwa.sch.id') && d._read('readers').some(r => (r.email || '').toLowerCase() === email));
+    if (settings.gate !== 'open' && !inList) gate = 'alpha';
+    else if (settings.hours !== false && !openAt(now.slice(11, 16))) gate = 'hours';
+  }
+  const block = d._read('blocks').find(b => (b.email || '').toLowerCase() === email && b.until > Date.now());
+  return { gate, signedIn: !!email, hoursOn: settings.hours !== false, now, notesBlockedUntil: block ? block.until : null };
+}
+
 const Store = {
   remote: false,
   async list(coll, filterFn) { return (await pickDriver).list(coll, filterFn); },
@@ -239,6 +263,15 @@ const Store = {
     return d.list(coll);
   },
   async isRemote()           { return (this.remote = (await pickDriver) === supabaseDriver); },
+  // May this person use the site right now? { gate: '' | 'alpha' | 'hours',
+  // signedIn, hoursOn, now (Jakarta time), notesBlockedUntil }. On Supabase
+  // the database decides (fitr_access); the demo works it out the same way
+  // but starts open to everyone at any hour.
+  async access() {
+    const d = await pickDriver;
+    if (d === supabaseDriver) return await d._rpc('fitr_access', {});
+    return demoAccess();
+  },
   // The demo has no private files, so a "private:" path gives nothing there.
   async fileUrl(path) {
     const d = await pickDriver;
@@ -295,7 +328,7 @@ const Auth = {
   isFiwa()     { return this.current().tier === 'fiwa'; },
   canPost()    { return !this.isGuest(); },
 
-  // The caller's allowlist entry, or null. Supervisors (the Principal,
+  // The caller's allowlist entry, or null. Supervisors (the Mudir,
   // the CAE, the advisor) are on the allowlist with supervisor: true and a
   // title; they are not Tribunees or admins (Nov 2026).
   async _entry() {
@@ -377,6 +410,12 @@ const escapeHtml = (s) => String(s ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
+/* A picture link safe to put in src="…" or url('…'): our storage, a path on
+   this site, or an inline image. Anything else (quotes, brackets, script)
+   comes back empty. The database refuses unsafe links too (schema.sql). */
+const SAFE_URL = /^(https?:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9\/._%~+=&?#,-]*|\/([A-Za-z0-9._%~+=&?#,-][A-Za-z0-9\/._%~+=&?#,-]*)?|data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+)$/;
+const safeUrl = (u) => (typeof u === 'string' && SAFE_URL.test(u)) ? escapeHtml(u) : '';
+
 const initials = (name) => name.split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase();
 
 const formatDate = (ts) => {
@@ -413,13 +452,15 @@ const toast = (msg, kind = '') => {
    ===================================================================== */
 
 const Modal = {
-  open({ title, body, foot = '', wide = false }) {
+  open({ title, body, foot = '', wide = false, fixed = false }) {
     const titleEl = $('#modal-title');
     titleEl.textContent = title;
     titleEl.style.display = title ? '' : 'none';
     $('#modal-body').innerHTML = body;
     $('#modal-foot').innerHTML = foot;
     $('#modal-shell').classList.toggle('wide', !!wide);
+    // fixed: the window keeps one size; only the list inside it scrolls.
+    $('#modal-shell').classList.toggle('fixed-size', !!fixed);
     $('#modal-backdrop').classList.add('open');
   },
   close() {
@@ -429,10 +470,96 @@ const Modal = {
       try { Editor._tribuneeState.bioEditor.destroy(); } catch (e) {}
       Editor._tribuneeState.bioEditor = null;
     }
-    $('#modal-shell').classList.remove('fullscreen');
+    $('#modal-shell').classList.remove('fullscreen', 'fixed-size');
     $('#modal-backdrop').classList.remove('open');
   }
 };
+
+/* =====================================================================
+   ARTICLE PICKER
+   A "which story?" field: a button that opens a fixed-size panel with a
+   search box and every story, newest first. The chosen id sits in a
+   hidden input with the given id, so forms read it with $('#id').value.
+   ===================================================================== */
+const ArticlePicker = {
+  html({ id, articles, selected = '', noneLabel = 'No particular story' }) {
+    const list = [...articles].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const cur = list.find(a => a.id === selected);
+    return `
+      <div class="apick" data-apick="${id}" data-none="${escapeHtml(noneLabel)}">
+        <input type="hidden" id="${id}" value="${cur ? cur.id : ''}" />
+        <button type="button" class="apick-trigger" aria-haspopup="listbox" aria-expanded="false" onclick="ArticlePicker.toggle('${id}')">
+          <span class="apick-current${cur ? '' : ' is-none'}">${escapeHtml(cur ? cur.title : noneLabel)}</span>
+          <span class="apick-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="apick-panel" hidden>
+          <input type="search" class="apick-search" placeholder="Search by title or writer" aria-label="Search stories"
+            oninput="ArticlePicker.filter('${id}', this.value)" onkeydown="ArticlePicker.key(event, '${id}')" />
+          <div class="apick-list" role="listbox">
+            <button type="button" class="apick-opt apick-none" role="option" data-id="" onclick="ArticlePicker.choose('${id}', '')">${escapeHtml(noneLabel)}</button>
+            ${list.map(a => `
+              <button type="button" class="apick-opt" role="option" data-id="${a.id}"
+                data-q="${escapeHtml(`${a.title} ${a.author || ''} ${articleKicker(a)}`.toLowerCase())}"
+                onclick="ArticlePicker.choose('${id}', '${a.id}')">
+                <span class="apick-title">${escapeHtml(a.title)}</span>
+                <span class="apick-meta">${escapeHtml(a.author || '')} · ${escapeHtml(articleKicker(a))} · ${formatDate(a.createdAt)}</span>
+              </button>`).join('')}
+            <p class="apick-empty" hidden>No stories match.</p>
+          </div>
+        </div>
+      </div>`;
+  },
+  _root(id) { return $(`[data-apick="${id}"]`); },
+  toggle(id) {
+    const root = this._root(id); if (!root) return;
+    const panel = root.querySelector('.apick-panel');
+    const opening = panel.hidden;
+    ArticlePicker.closeAll();
+    if (!opening) return;
+    panel.hidden = false;
+    root.querySelector('.apick-trigger').setAttribute('aria-expanded', 'true');
+    const cur = root.querySelector('input[type=hidden]').value;
+    root.querySelectorAll('.apick-opt').forEach(o => o.classList.toggle('is-current', o.dataset.id === cur));
+    root.querySelector('.apick-search').focus();
+    root.querySelector('.apick-opt.is-current')?.scrollIntoView({ block: 'nearest' });
+  },
+  closeAll() {
+    $$('.apick').forEach(r => {
+      r.querySelector('.apick-panel').hidden = true;
+      r.querySelector('.apick-trigger').setAttribute('aria-expanded', 'false');
+    });
+  },
+  filter(id, q) {
+    const root = this._root(id); if (!root) return;
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    root.querySelectorAll('.apick-opt').forEach(o => {
+      const hit = o.dataset.id === '' ? !words.length : words.every(w => o.dataset.q.includes(w));
+      o.hidden = !hit;
+      if (hit && o.dataset.id) shown++;
+    });
+    root.querySelector('.apick-empty').hidden = shown > 0 || !words.length;
+  },
+  key(e, id) {
+    if (e.key === 'Escape') { e.preventDefault(); this.closeAll(); this._root(id)?.querySelector('.apick-trigger').focus(); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const first = [...this._root(id).querySelectorAll('.apick-opt')].find(o => !o.hidden);
+      if (first) this.choose(id, first.dataset.id);
+    }
+  },
+  choose(id, articleId) {
+    const root = this._root(id); if (!root) return;
+    root.querySelector('input[type=hidden]').value = articleId;
+    const opt = [...root.querySelectorAll('.apick-opt')].find(o => o.dataset.id === articleId);
+    const label = root.querySelector('.apick-current');
+    label.textContent = articleId && opt ? opt.querySelector('.apick-title').textContent : root.dataset.none;
+    label.classList.toggle('is-none', !articleId);
+    this.closeAll();
+    root.querySelector('.apick-trigger').focus();
+  }
+};
+document.addEventListener('click', (e) => { if (!e.target.closest('.apick')) ArticlePicker.closeAll(); });
 
 /* =====================================================================
    ROUTER
@@ -794,7 +921,7 @@ const Editor = {
             <div class="desk-byline" id="desk-byline"></div>
             <div class="cover-preview afp-preview desk-cover" id="cover-preview" style="aspect-ratio: ${articleState.coverAspect};">
               ${articleState.coverImage
-                ? `<img src="${articleState.coverImage}" alt="" /><button type="button" class="cover-clear" id="cover-clear">×</button>`
+                ? `<img src="${safeUrl(articleState.coverImage)}" alt="" /><button type="button" class="cover-clear" id="cover-clear">×</button>`
                 : emptyCover}
             </div>
             <input type="text" id="art-cover-caption" class="desk-caption" value="${escapeHtml(a.coverCaption || '')}" placeholder="Caption: what the photo shows, and who took it" />
@@ -875,7 +1002,7 @@ const Editor = {
             </div>
             <div class="field">
               <label>Also in print? Edition number</label>
-              <input type="number" id="art-edition" value="${a.edition || ''}" placeholder="Leave empty for web-only" min="1" />
+              <input type="number" id="art-edition" value="${escapeHtml(String(a.edition || ''))}" placeholder="Leave empty for web-only" min="1" />
               <div class="field-hint">Adds “In print · Edition N” to the byline.</div>
             </div>
             ${!isEditing ? `
@@ -1011,7 +1138,7 @@ const Editor = {
             file, articleState.coverFit, articleState.coverAspect, 1600, 0.85
           );
           articleState.coverImage = cropped;
-          previewEl.innerHTML = `<img src="${cropped}" alt="" /><button type="button" class="cover-clear" id="cover-clear">×</button>`;
+          previewEl.innerHTML = `<img src="${safeUrl(cropped)}" alt="" /><button type="button" class="cover-clear" id="cover-clear">×</button>`;
           // Re-bind clear button
           $('#cover-clear').onclick = (e2) => {
             e2.stopPropagation();
@@ -1332,7 +1459,7 @@ const Editor = {
 
     // If state already carries an image (edit mode), render it
     if (state.coverImage) {
-      previewEl.innerHTML = `<img src="${state.coverImage}" alt="" /><button type="button" class="cover-clear" id="ed-cover-clear">×</button>`;
+      previewEl.innerHTML = `<img src="${safeUrl(state.coverImage)}" alt="" /><button type="button" class="cover-clear" id="ed-cover-clear">×</button>`;
     }
 
     const bindClear = () => {
@@ -1359,7 +1486,7 @@ const Editor = {
             file, state.coverFit, state.coverAspect, 1200, 0.85
           );
           state.coverImage = cropped;
-          previewEl.innerHTML = `<img src="${cropped}" alt="" /><button type="button" class="cover-clear" id="ed-cover-clear">×</button>`;
+          previewEl.innerHTML = `<img src="${safeUrl(cropped)}" alt="" /><button type="button" class="cover-clear" id="ed-cover-clear">×</button>`;
           bindClear();
         } catch (err) {
           toast('Cover upload failed: ' + err.message, 'error');
@@ -1399,7 +1526,7 @@ const Editor = {
     // Count the pages from the PDF itself when it changes.
     let pages = pdf === existing.pdf ? existing.pages || 0 : 0;
     if (pdf && !pages && window.pdfjsLib) {
-      try { pages = (await pdfjsLib.getDocument(await Store.fileUrl(pdf)).promise).numPages; }
+      try { pages = (await pdfjsLib.getDocument({ url: await Store.fileUrl(pdf), isEvalSupported: false }).promise).numPages; }
       catch (err) { toast('Saved, but the PDF could not be opened. Check its address.', 'error'); }
     }
 
@@ -1558,7 +1685,7 @@ const Editor = {
         </div>
         <div class="field">
           <label>Edition number (optional)</label>
-          <input type="number" id="corr-edition" value="${c.edition || ''}" placeholder="leave blank for online-only" min="1" />
+          <input type="number" id="corr-edition" value="${escapeHtml(String(c.edition || ''))}" placeholder="leave blank for online-only" min="1" />
         </div>
         <div class="field">
           <label>Description of the correction</label>
@@ -1656,7 +1783,7 @@ const Editor = {
           <div style="display: flex; flex-direction: column; gap: 0.8rem; flex-shrink: 0;">
             <div class="tribunee-photo-picker ${tribuneeState.photo ? 'has-image' : ''}" id="tp-photo-picker" title="Add a photo (optional)">
               ${tribuneeState.photo
-                ? `<img src="${tribuneeState.photo}" alt="" /><button type="button" class="tp-clear" id="tp-photo-clear" title="Remove the photo">×</button>`
+                ? `<img src="${safeUrl(tribuneeState.photo)}" alt="" /><button type="button" class="tp-clear" id="tp-photo-clear" title="Remove the photo">×</button>`
                 : escapeHtml(initials(t.name || 'New'))}
             </div>
           </div>
@@ -1730,7 +1857,7 @@ const Editor = {
             const cropped = await compressImageWithFit(file, 'crop', 1, 400, 0.85);
             tribuneeState.photo = cropped;
             picker.classList.add('has-image');
-            picker.innerHTML = `<img src="${cropped}" alt="" /><button type="button" class="tp-clear" id="tp-photo-clear">×</button>`;
+            picker.innerHTML = `<img src="${safeUrl(cropped)}" alt="" /><button type="button" class="tp-clear" id="tp-photo-clear">×</button>`;
             $('#tp-photo-clear').onclick = (e2) => {
               e2.stopPropagation();
               tribuneeState.photo = null;
@@ -1920,50 +2047,128 @@ const Editor = {
   },
 
   /* Featured (home) ──────────────────── */
+  /* The front page has one lead story and up to two side stories. Each
+     story in the picker gets its own Lead / Side / Off switch, so the
+     editor chooses the lead directly (the list order no longer decides). */
   async featureArticle() {
     if (!(await Auth.isTribunee())) { toast('Only Tribunees can change the front page', 'error'); return; }
     const articles = await listVisibleArticles();
     if (!articles.length) { toast('No articles to feature yet', 'error'); return; }
-    const featured = await Store.list('featured');
+    const featured = (await Store.list('featured')).sort((a, b) => a.order - b.order)
+      .filter(f => articles.some(a => a.id === f.articleId));
+    const ids = featured.map(f => f.articleId);
+    this._feat = { lead: ids[0] || null, sides: ids.slice(1, 3) };
+    // Newest first; the box at the top shows what's on the front page now.
+    const list = [...articles].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     Modal.open({
-      title: 'Feature articles on Front Page',
+      title: 'Front page stories',
       body: `
-        <div class="field-hint" style="margin-bottom: 1rem;">Select up to 3 articles. The first appears as the lead, the next two as side features.</div>
-        <div style="display: flex; flex-direction: column; gap: 0.5rem;">
-          ${articles.map(a => {
-            const fIdx = featured.findIndex(f => f.articleId === a.id);
-            return `
-              <label style="display: flex; gap: 0.7rem; padding: 0.6rem; border: 1px solid var(--rule); border-radius: 2px; cursor: pointer; background: ${fIdx >= 0 ? 'var(--paper-deep)' : 'var(--paper-lift)'};">
-                <input type="checkbox" data-article-id="${a.id}" ${fIdx >= 0 ? 'checked' : ''} style="width: auto;" />
-                <div style="flex: 1;">
-                  <div style="font-family: var(--headline); font-weight: 700; color: var(--ink);">${escapeHtml(a.title)}</div>
-                  <div style="font-size: 0.78rem; color: var(--ink-muted); margin-top: 0.2rem;">By ${escapeHtml(a.author)} · ${escapeHtml(articleKicker(a))}</div>
-                </div>
-              </label>
-            `;
-          }).join('')}
+        <div class="field-hint" style="margin-bottom: 0.6rem;">Choose one <strong>lead</strong> story (the big one) and up to two <strong>side</strong> stories.</div>
+        <div class="feat-pick-summary" id="feat-pick-summary"></div>
+        <input type="search" class="apick-search feat-pick-search" placeholder="Search by title or writer" aria-label="Search stories"
+          oninput="Editor.filterFeatPicker(this.value)" />
+        <div class="feat-pick-list">
+          ${list.map(a => `
+            <div class="feat-pick-row" data-feat-row="${a.id}"
+              data-q="${escapeHtml(`${a.title} ${a.author || ''} ${articleKicker(a)}`.toLowerCase())}">
+              <div class="feat-pick-text">
+                <div class="feat-pick-title">${escapeHtml(a.title)}</div>
+                <div class="feat-pick-meta">By ${escapeHtml(a.author)} · ${escapeHtml(articleKicker(a))} · ${formatDate(a.createdAt)}</div>
+              </div>
+              <div class="desk-seg feat-pick-seg" role="group" aria-label="Place on the front page">
+                <button type="button" data-role="lead" onclick="Editor.setFeatureRole('${a.id}', 'lead')">Lead</button>
+                <button type="button" data-role="side" onclick="Editor.setFeatureRole('${a.id}', 'side')">Side</button>
+                <button type="button" data-role="off" onclick="Editor.setFeatureRole('${a.id}', 'off')">Off</button>
+              </div>
+            </div>
+          `).join('')}
+          <p class="apick-empty" hidden>No stories match.</p>
         </div>
       `,
       foot: `
         <button class="btn-ghost" onclick="Modal.close()">Cancel</button>
         <button class="btn-navy" onclick="Editor.saveFeatured()">Save</button>
-      `
+      `,
+      fixed: true
     });
+    this._drawFeatPicker(list);
+  },
+
+  filterFeatPicker(q) {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    $$('#modal-body [data-feat-row]').forEach(r => {
+      const hit = words.every(w => r.dataset.q.includes(w));
+      r.hidden = !hit;
+      if (hit) shown++;
+    });
+    const empty = $('#modal-body .feat-pick-list .apick-empty');
+    if (empty) empty.hidden = shown > 0;
+  },
+
+  setFeatureRole(id, role) {
+    const f = this._feat;
+    if (!f) return;
+    const wasLead = f.lead === id;
+    const wasSide = f.sides.includes(id);
+    if (role === 'lead') {
+      if (wasLead) return;
+      const oldLead = f.lead;
+      f.sides = f.sides.filter(x => x !== id);
+      f.lead = id;
+      // The story that was the lead moves to the side when there's room.
+      if (oldLead && f.sides.length < 2) f.sides.push(oldLead);
+    } else if (role === 'side') {
+      if (wasSide) return;
+      if (!wasLead && f.sides.length >= 2) { toast('There are only two side spots. Set one to Off first.', 'error'); return; }
+      if (wasLead) f.lead = null;
+      f.sides.push(id);
+    } else {
+      if (wasLead) f.lead = null;
+      f.sides = f.sides.filter(x => x !== id);
+    }
+    this._drawFeatPicker();
+  },
+
+  async _drawFeatPicker(list) {
+    const f = this._feat;
+    if (!f) return;
+    $$('#modal-body [data-feat-row]').forEach(row => {
+      const id = row.dataset.featRow;
+      const role = f.lead === id ? 'lead' : f.sides.includes(id) ? 'side' : 'off';
+      row.classList.toggle('is-lead', role === 'lead');
+      row.classList.toggle('is-side', role === 'side');
+      row.querySelectorAll('button[data-role]').forEach(b => {
+        const on = b.dataset.role === role;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    });
+    const title = (id) => {
+      const row = $(`#modal-body [data-feat-row="${id}"] .feat-pick-title`);
+      return row ? row.textContent : '';
+    };
+    const sum = $('#feat-pick-summary');
+    if (sum) {
+      sum.innerHTML = `
+        <div><span class="feat-pick-label">Lead</span> ${f.lead ? escapeHtml(title(f.lead)) : '<em>None chosen</em>'}</div>
+        <div><span class="feat-pick-label">Side</span> ${f.sides.length ? f.sides.map(id => escapeHtml(title(id))).join(' · ') : '<em>None</em>'}</div>
+      `;
+    }
   },
 
   async saveFeatured() {
     if (!(await Auth.isTribunee())) { toast('Only Tribunees can change the front page', 'error'); return; }
-    const checked = $$('#modal-body input[data-article-id]:checked').map(c => c.dataset.articleId);
-    if (checked.length > 3) {
-      toast('Pick up to 3 articles', 'error');
-      return;
-    }
+    const f = this._feat || { lead: null, sides: [] };
+    if (!f.lead && f.sides.length) { toast('Choose a lead story first', 'error'); return; }
+    const picks = [f.lead, ...f.sides].filter(Boolean).slice(0, 3);
     const existing = await Store.list('featured');
-    for (const f of existing) await Store.remove('featured', f.id);
+    for (const x of existing) await Store.remove('featured', x.id);
     let order = 0;
-    for (const articleId of checked) {
+    for (const articleId of picks) {
       await Store.save('featured', { articleId, order: order++ });
     }
+    this._feat = null;
     Modal.close();
     Pages.home.render();
     toast('Front page updated', 'success');
@@ -2273,7 +2478,7 @@ async function importFromPDF(file) {
     return null;
   }
   const buffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+  const pdf = await pdfjsLib.getDocument({ data: buffer, isEvalSupported: false }).promise;
   const pageTexts = [];
   const allImages = [];
 
@@ -2382,6 +2587,37 @@ function inertBody(html) {
 function htmlText(html) {
   return (inertBody(html).textContent || '').replace(/\s+/g, ' ').trim();
 }
+/* Security review (Dec 2026): a story's own styles may only format text
+   and pictures, never place anything over the page (a fake sign-in screen
+   covering the site), so only these properties are kept, and a style with
+   a backslash (CSS escapes) is dropped whole. Classes are only the
+   editor's own; pictures only come from the site or its own storage (an
+   outside picture could log every reader's address). */
+const RICH_STYLE = new Set(['text-align', 'font-weight', 'font-style', 'text-decoration', 'text-decoration-line',
+  'color', 'background-color', 'font-size', 'font-family', 'line-height', 'width', 'max-width', 'height',
+  'aspect-ratio', 'object-fit', 'object-position', 'float', 'margin', 'margin-top', 'margin-right',
+  'margin-bottom', 'margin-left', 'vertical-align']);
+const RICH_CLASS = /^(rte-[a-z-]+|drop-cap)$/;
+function mediaOrigin() {
+  try { return new URL(supabaseDriver.client.supabaseUrl).origin; } catch { return ''; }
+}
+function richImageOk(v) {
+  if (/^data:image\/(png|jpe?g|gif|webp);/.test(v) || /^\/(?![\/\\])/.test(v)) return true;
+  const origin = mediaOrigin();
+  return !!origin && v.startsWith(origin.toLowerCase() + '/storage/v1/object/public/media/');
+}
+function cleanStyle(el) {
+  const raw = el.getAttribute('style') || '';
+  if (/[\\]|url\(|expression|javascript:|image-set|@import/i.test(raw)) { el.removeAttribute('style'); return; }
+  const keep = [];
+  for (let i = 0; i < el.style.length; i++) {
+    const prop = el.style[i], val = el.style.getPropertyValue(prop);
+    if (!RICH_STYLE.has(prop)) continue;
+    if (prop.startsWith('margin') && /-/.test(val.replace(/var\(--[a-z-]+\)/g, ''))) continue;   // no negative margins
+    keep.push(`${prop}: ${val}`);
+  }
+  if (keep.length) el.setAttribute('style', keep.join('; ')); else el.removeAttribute('style');
+}
 function cleanRichHTML(html) {
   const body = inertBody(html);
   const walk = (node) => {
@@ -2392,12 +2628,21 @@ function cleanRichHTML(html) {
       for (const { name, value } of [...el.attributes]) {
         const v = value.trim().toLowerCase();
         const ok = RICH_ATTRS.has(name)
-          && !(name === 'href' && !/^(https?:|mailto:|\/|#)/.test(v))
-          && !(name === 'src' && !/^(https:|\/|data:image\/(png|jpe?g|gif|webp);)/.test(v))
-          && !(name === 'style' && /url\(|expression|javascript:/.test(v));
+          && !(name === 'href' && !/^(https?:|mailto:|\/(?![\/\\])|#)/.test(v))
+          && !(name === 'src' && !richImageOk(v));
         if (!ok) el.removeAttribute(name);
       }
-      if (el.tagName === 'A' && el.getAttribute('target') === '_blank') el.setAttribute('rel', 'noopener');
+      if (el.hasAttribute('style')) cleanStyle(el);
+      if (el.hasAttribute('class')) {
+        const cls = el.getAttribute('class').split(/\s+/).filter(c => RICH_CLASS.test(c));
+        if (cls.length) el.setAttribute('class', cls.join(' ')); else el.removeAttribute('class');
+      }
+      if (el.tagName === 'IMG' && !el.hasAttribute('src')) { el.remove(); continue; }
+      if (el.tagName === 'A') {
+        const href = (el.getAttribute('href') || '').trim();
+        const outside = /^https?:/i.test(href) && (() => { try { return new URL(href).origin !== location.origin; } catch { return true; } })();
+        if (outside || el.getAttribute('target') === '_blank') el.setAttribute('rel', 'noopener noreferrer');
+      }
     }
   };
   walk(body);
@@ -3308,7 +3553,7 @@ Pages.home = {
       const main = featArticles[0];
       const sides = featArticles.slice(1, 3);
       const coverStyle = (a) => a.coverImage
-        ? `style="background-image: url('${a.coverImage}'); background-size: cover; background-position: center;"`
+        ? `style="background-image: url('${safeUrl(a.coverImage)}'); background-size: cover; background-position: center;"`
         : '';
       const single = sides.length === 0 && !isEditing;
       fa.innerHTML = `
@@ -3356,7 +3601,7 @@ Pages.home = {
     } else {
       sa.innerHTML = `<div class="stories-grid">${others.map(a => `
         <article class="story-card" onclick="Pages.news.openArticle('${a.id}')">
-          ${a.coverImage ? `<div class="story-img" style="background-image: url('${a.coverImage}');"></div>` : ''}
+          ${a.coverImage ? `<div class="story-img" style="background-image: url('${safeUrl(a.coverImage)}');"></div>` : ''}
           <div class="story-cat">${escapeHtml(articleKicker(a))}</div>
           <h3 class="story-title">${escapeHtml(a.title)}</h3>
           <p class="story-deck">${escapeHtml(a.deck || '')}</p>
@@ -3730,14 +3975,14 @@ Pages.news = {
               ${a.deck ? `<p class="story-deck">${escapeHtml(a.deck)}</p>` : ''}
               <div class="story-meta">By <span class="author">${escapeHtml(a.author)}</span> · ${mins(a)} min read</div>
             </div>
-            ${a.coverImage ? `<img class="news-row-img" src="${a.coverImage}" alt="" />` : ''}
+            ${a.coverImage ? `<img class="news-row-img" src="${safeUrl(a.coverImage)}" alt="" />` : ''}
           </article>
         `).join('')}
       `).join('');
     } else {
       const newsCoverStyle = (a) => {
         const ar = parseAspect(a.coverAspect, 16/9);
-        return `style="background-image: url('${a.coverImage}'); background-size: cover; background-position: center; aspect-ratio: ${ar};"`;
+        return `style="background-image: url('${safeUrl(a.coverImage)}'); background-size: cover; background-position: center; aspect-ratio: ${ar};"`;
       };
       grid.innerHTML = `<div class="news-grid">${articles.map(a => `
         <article class="story-card" onclick="Pages.news.openArticle('${a.id}')">
@@ -3806,7 +4051,7 @@ Pages.article = {
     const names = (a.author || '').split(/\s*(?:&|,|\band\b)\s*/).filter(Boolean);
     const writers = names.map(n => ({ name: n, t: tribunees.find(t => norm(t.name) === norm(n)) }));
     const avatar = (w, cls) => tribuneePhoto(w.t)
-      ? `<span class="${cls}"><img src="${tribuneePhoto(w.t)}" alt="" /></span>`
+      ? `<span class="${cls}"><img src="${safeUrl(tribuneePhoto(w.t))}" alt="" /></span>`
       : `<span class="${cls}">${escapeHtml(initials(w.name))}</span>`;
     const nameLink = (w) => w.t
       ? `<a class="author" onclick="Router.go('tribunee/${w.t.id}')">${escapeHtml(w.name)}</a>`
@@ -3839,7 +4084,7 @@ Pages.article = {
         </div>
         ${a.coverImage ? `<figure class="article-cover-fig">
           <div class="article-cover" style="aspect-ratio: ${coverAspect};">
-            <img src="${a.coverImage}" alt="" />
+            <img src="${safeUrl(a.coverImage)}" alt="" />
           </div>
           ${a.coverCaption ? `<figcaption>${escapeHtml(a.coverCaption)}</figcaption>` : ''}
         </figure>` : ''}
@@ -3874,7 +4119,7 @@ Pages.article = {
             </div>
             <div class="ar-more-grid">${more.map(m => `
               <article class="ar-more-card" onclick="Router.go('article/${m.id}')">
-                ${m.coverImage ? `<div class="ar-more-img" style="background-image: url('${m.coverImage}')"></div>` : ''}
+                ${m.coverImage ? `<div class="ar-more-img" style="background-image: url('${safeUrl(m.coverImage)}')"></div>` : ''}
                 <div class="story-cat">${escapeHtml(articleKicker(m))}</div>
                 <h3>${escapeHtml(m.title)}</h3>
                 <div class="ar-date">${formatDate(m.createdAt)}</div>
@@ -3987,7 +4232,7 @@ Pages.tribunee = {
     root.innerHTML = `
       <div class="tribunee-profile">
         <div class="tp-portrait">
-          ${tribuneePhoto(t) ? `<img src="${tribuneePhoto(t)}" alt="${escapeHtml(t.name)}" />` : escapeHtml(initials(t.name))}
+          ${tribuneePhoto(t) ? `<img src="${safeUrl(tribuneePhoto(t))}" alt="${escapeHtml(t.name)}" />` : escapeHtml(initials(t.name))}
         </div>
         <div class="tp-content">
           <a class="tp-back" onclick="Router.go('about/tribunees')">← The Tribunees</a>
@@ -4051,7 +4296,7 @@ const Editions = {
     if (!window.pdfjsLib) return;
     for (const c of root.querySelectorAll('canvas.ed-pdf-cover')) {
       try {
-        const doc = await pdfjsLib.getDocument(c.dataset.pdf).promise;
+        const doc = await pdfjsLib.getDocument({ url: c.dataset.pdf, isEvalSupported: false }).promise;
         const page = await doc.getPage(1);
         const vp = page.getViewport({ scale: 600 / page.getViewport({ scale: 1 }).width });
         c.width = vp.width; c.height = vp.height;
@@ -4278,7 +4523,7 @@ const EditionReader = {
       return;
     }
     try {
-      const doc = await pdfjsLib.getDocument(edition.pdf).promise;
+      const doc = await pdfjsLib.getDocument({ url: edition.pdf, isEvalSupported: false }).promise;
       if (token !== this.token) return;
       this.doc = doc;
     } catch (err) {
@@ -4381,7 +4626,7 @@ Pages.forum = {
      menu, minus images) plus one optional photo. No titles, replies or
      likes: readers respond through Feedback & Corrections. An admin can
      pin one announcement. Admins delete any post; a Tribunee their own. */
-  LIMIT: 500,
+  LIMIT: 2000,   // characters of text (Ammar, Dec 2026: 500 was too short for announcements)
   state: { tab: 'all', composeCategory: 'general', photo: '' },
   _rte: null,
 
@@ -4528,7 +4773,7 @@ Pages.forum = {
                 ${menu}
               </div>
               <div class="fp-text">${legacyTitle}${renderArticleBody(p.body)}</div>
-              ${p.photo ? `<img class="fp-photo" src="${p.photo}" alt="" />` : ''}
+              ${p.photo ? `<img class="fp-photo" src="${safeUrl(p.photo)}" alt="" />` : ''}
               <div class="fp-actions">
                 <button type="button" onclick="Pages.forum.copyLink('${p.id}')">
                   ${Icons.link}
@@ -4554,7 +4799,7 @@ Pages.forum = {
   },
   _avatar(who) {
     return who.photo
-      ? `<span class="fp-avatar"><img src="${who.photo}" alt="" /></span>`
+      ? `<span class="fp-avatar"><img src="${safeUrl(who.photo)}" alt="" /></span>`
       : `<span class="fp-avatar" aria-hidden="true">${escapeHtml(initials(who.name))}</span>`;
   },
 
@@ -4594,7 +4839,7 @@ Pages.forum = {
     if (!box) return;
     box.innerHTML = this.state.photo ? `
       <div class="pb-photo">
-        <img src="${this.state.photo}" alt="" />
+        <img src="${safeUrl(this.state.photo)}" alt="" />
         <button type="button" aria-label="Remove photo" title="Remove photo" onclick="Pages.forum.removePhoto()">×</button>
       </div>` : '';
   },
@@ -4782,6 +5027,21 @@ Pages.corrections = {
 
   async render() {
     if (document.querySelector('#page-corrections.newsroom')) setTitle('Newsroom');
+    // Spam (Dec 2026): more than 3 notes in a minute closes Feedback &
+    // Corrections to that account for a day. The database enforces it.
+    const acc = await Store.access().catch(() => ({}));
+    if (acc.notesBlockedUntil && !(await Auth.isAdmin())) {
+      const until = new Date(acc.notesBlockedUntil).toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+      const area = $('#fc-submit-area');
+      if (area) area.innerHTML = `
+        <div class="fc-blocked">
+          <h3>Feedback is paused for your account</h3>
+          <p>You sent more than three notes in under a minute, so you can’t use Feedback &amp; Corrections for a day. You can write to the editors again on <b>${escapeHtml(until)}</b>.</p>
+          <p class="fc-blocked-note">If this was a mistake, tell a Tribunee in person.</p>
+        </div>`;
+      ['#fc-mycases-block', '#fc-inbox-block'].forEach(sel => { const b = $(sel); if (b) b.style.display = 'none'; });
+      return;
+    }
     await this.renderSubmit();
     await this.renderMyCases();
     await this.renderInbox();
@@ -4831,11 +5091,8 @@ Pages.corrections = {
         <div class="fc-q">What is it?</div>
         <div class="fc-kinds">${Object.entries(NOTE_KINDS).map(([k, label]) =>
           `<button type="button" class="${this.state.kind === k ? 'active' : ''}" onclick="Pages.corrections.setKind('${k}')">${label}</button>`).join('')}</div>
-        <label class="fc-q" for="fc-article">Which story? (optional)</label>
-        <select id="fc-article">
-          <option value="">No particular story</option>
-          ${articles.map(a => `<option value="${a.id}" ${this.state.articleId === a.id ? 'selected' : ''}>${escapeHtml(a.title)}</option>`).join('')}
-        </select>
+        <div class="fc-q">Which story? (optional)</div>
+        ${ArticlePicker.html({ id: 'fc-article', articles, selected: this.state.articleId })}
         <label class="fc-q" for="fc-body">Your note</label>
         <textarea class="fc-body" id="fc-body" maxlength="3000" placeholder="${placeholder}"></textarea>
         <p class="fc-showname"><span><b>The editors see your name</b><br>So they know who to reply to. Your name is never published.</span></p>
@@ -4865,7 +5122,9 @@ Pages.corrections = {
     if (!body) { toast('Please write your note first', 'error'); return; }
     const articleId = $('#fc-article').value;
     const article = articleId ? await Store.get('articles', articleId) : null;
-    const rec = await Store.save('cases', {
+    let rec;
+    try {
+    rec = await Store.save('cases', {
       ref: Cases.newRef(),
       kind: NOTE_KINDS[this.state.kind] ? this.state.kind : 'other',
       articleId: article ? article.id : '',
@@ -4874,6 +5133,7 @@ Pages.corrections = {
       submitterName:  Auth.current().name,
       submitterEmail: Auth.current().email
     });
+    if (rec.blocked) { await this.render(); toast('Too many notes too quickly. Feedback is paused for a day.', 'error'); return; }
     await Store.save('casemsgs', {
       caseId: rec.id,
       body,
@@ -4881,6 +5141,7 @@ Pages.corrections = {
       author: Auth.current().name,
       authorEmail: Auth.current().email
     });
+    } catch (e) { toast(e.message, 'error'); await this.render(); return; }
     this.state.articleId = '';
     await this.render();
     toast(`Sent. Your reference is ${rec.ref}`, 'success');
@@ -5063,12 +5324,16 @@ Pages.corrections = {
     if (!Cases.isOpen(c)) { toast('This note is closed', 'error'); return; }
     const body = ($(`#add-${caseId}`)?.value || '').trim();
     if (!body) return;
-    await Store.save('casemsgs', {
-      caseId, body,
-      side: 'reader',
-      author: Auth.current().name,
-      authorEmail: Auth.current().email
-    });
+    let saved;
+    try {
+      saved = await Store.save('casemsgs', {
+        caseId, body,
+        side: 'reader',
+        author: Auth.current().name,
+        authorEmail: Auth.current().email
+      });
+    } catch (e) { toast(e.message, 'error'); return; }
+    if (saved && saved.blocked) { await this.render(); toast('Too many notes too quickly. Feedback is paused for a day.', 'error'); return; }
     await Store.save('cases', c);
     await this.render();
     toast('Sent', 'success');
@@ -5243,7 +5508,7 @@ Pages.about = {
 
     const card = (t) => {
       const photo = tribuneePhoto(t);
-      const portraitInner = photo ? `<img src="${photo}" alt="${escapeHtml(t.name)}" />` : escapeHtml(initials(t.name));
+      const portraitInner = photo ? `<img src="${safeUrl(photo)}" alt="${escapeHtml(t.name)}" />` : escapeHtml(initials(t.name));
       // Per-card edit permission: admin can edit anyone; non-admin tribunees can edit only their own profile.
       const isSelf = !!(t.email && t.email.toLowerCase() === currentEmail);
       const canEditCard = isEditing && (isAdmin || isSelf);
@@ -5332,7 +5597,7 @@ const groupByDivision = (people) => {
    any role text customised by the tribunees themselves are preserved.
    ===================================================================== */
 
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 22;
 
 /* ─── THE ROSTER — EDIT THIS LIST as tribunees join or leave ───────────
    One list for both the first-time seed and the migrations.
@@ -5444,7 +5709,7 @@ const CHANGELOG_SEED = [
   "date": "2026-11-19",
   "audience": "tribunees",
   "title": "The Newsroom tab and its chat",
-  "body": "For Tribunees and supervisors, the Feedback & Corrections tab is now the Newsroom: the team chat, the editors’ inbox and the public record in one place. Your own “send a note” form is folded away at the bottom.\n\nThe Principal, the CAE and our advisor can read everything in it, including removed messages. Messages can’t be edited; you can remove your own."
+  "body": "For Tribunees and supervisors, the Feedback & Corrections tab is now the Newsroom: the team chat, the editors’ inbox and the public record in one place. Your own “send a note” form is folded away at the bottom.\n\nThe Mudir, the CAE and our advisor can read everything in it, including removed messages. Messages can’t be edited; you can remove your own."
  },
  {
   "id": "chg-2026-11-19-bios",
@@ -5458,7 +5723,7 @@ const CHANGELOG_SEED = [
   "date": "2026-11-19",
   "audience": "staff",
   "title": "Supervisor accounts",
-  "body": "The Principal, the CAE and the advisor sign in under their own named roles. They read the forum, the editors’ inbox, the Newsroom chat and every entry in this log, and can remove chat messages. They can’t publish or change the site."
+  "body": "The Mudir, the CAE and the advisor sign in under their own named roles. They read the forum, the editors’ inbox, the Newsroom chat and every entry in this log, and can remove chat messages. They can’t publish or change the site."
  },
  {
   "id": "chg-2026-11-19-log",
@@ -5480,6 +5745,69 @@ const CHANGELOG_SEED = [
   "audience": "fiwa",
   "title": "Tribunees in the Typing Test",
   "body": "Tribunees can take the Typing Test too, but they don’t count towards the final ranking. They’re shown in grey where their speed puts them, and the students’ places skip them."
+ },
+ {
+  "id": "chg-2026-12-02-ed5-full",
+  "date": "2026-12-02",
+  "audience": "everyone",
+  "title": "Three Edition 5 stories in full",
+  "body": "The Houthis, Nobel Prize and Super El Niño stories from Edition 5 now have their whole text on the site, as printed. Before, they stopped partway with a note pointing to the paper."
+ },
+ {
+  "id": "chg-2026-12-04-front-page-lead",
+  "date": "2026-12-04",
+  "audience": "tribunees",
+  "title": "Choose the front page’s lead story",
+  "body": "On the front page, “+ Feature Article” now gives each story its own Lead, Side and Off switch. You choose the lead story yourself and up to two side stories. Before, the lead was whichever ticked story came first in the list. The window stays one size, lists stories newest first, and has a search box."
+ },
+ {
+  "id": "chg-2026-12-04-story-search",
+  "date": "2026-12-04",
+  "audience": "everyone",
+  "title": "Search for a story when you send a note",
+  "body": "When you send the editors a note, “Which story?” now opens a list you can search by title or writer, with the newest stories first."
+ },
+ {
+  "id": "chg-2026-12-07-typing-check",
+  "date": "2026-12-07",
+  "audience": "fiwa",
+  "title": "Fast Typing Test scores are checked",
+  "body": "Scores over 150 wpm now go on the Typing Test leaderboard only after an admin has checked them. Until then you see your own fast score as waiting, and your best checked score stays on the board."
+ },
+ {
+  "id": "chg-2026-12-07-typing-check-admins",
+  "date": "2026-12-07",
+  "audience": "staff",
+  "title": "Checking fast Typing Test scores",
+  "body": "Admins now see a “Waiting for a check” box above the Typing Test leaderboard. Approve a score over 150 wpm to put it on the board, or turn it down to keep the person’s earlier best. Scores over 150 saved before this are waiting too."
+ },
+ {
+  "id": "chg-2026-12-07-limits",
+  "date": "2026-12-07",
+  "audience": "fiwa",
+  "title": "Limits on notes and Typing Test results",
+  "body": "Sending more than three notes to the editors within a minute pauses Feedback & Corrections for your account for a day. Typing Test results are now checked against the keys you actually pressed, so scores made by scripts are refused. The test always measures in words per minute (other speed units, like characters per minute, aren’t saved)."
+ },
+ {
+  "id": "chg-2026-12-07-story-pictures",
+  "date": "2026-12-07",
+  "audience": "tribunees",
+  "title": "Pictures and styles in stories",
+  "body": "Pictures in stories, posts and bios now have to be uploaded to the site; pictures linked from other websites don’t show (they could track readers). Text styles still work, but a story can no longer place anything over the rest of the page."
+ },
+ {
+  "id": "chg-2026-12-07-forum-length",
+  "date": "2026-12-07",
+  "audience": "tribunees",
+  "title": "Longer forum posts",
+  "body": "Forum posts can now be up to 2,000 characters (it was 500), so announcements have room to explain things properly."
+ },
+ {
+  "id": "chg-2026-12-07-staff-hours",
+  "date": "2026-12-07",
+  "audience": "staff",
+  "title": "The testers’ list",
+  "body": "During alpha, only Tribunees, supervisors, admins and the accounts on the testers’ list can open the website. Admins can lift a Feedback pause if it caught someone by mistake."
  }
 ];
 
@@ -5488,7 +5816,7 @@ const CHANGELOG_SEED = [
    and can remove chat messages, under their own named role. Demo logins
    only; their real accounts go in people.sql. */
 const SUPERVISORS = [
-  { name: 'Demo Principal', title: 'Principal', login: 'principal' },
+  { name: 'Demo Mudir', title: 'Mudir', login: 'mudir' },
   { name: 'Demo CAE',       title: 'CAE',       login: 'cae' },
   { name: 'Demo Advisor',   title: 'Advisor',   login: 'advisor' },
 ];
@@ -5726,8 +6054,32 @@ async function migrateLegacyData() {
     for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
   }
 
-  // ─── v15 → v16 (Nov 2026): change-log entries added since v15 ──────────
-  if (current < 16) {
+  // ─── v15 → v17 (Nov–Dec 2026): change-log entries added since v15 ──────
+  if (current < 17) {
+    const logged = new Set((await Store.list('changes')).map(c => c.id));
+    for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
+    // v17 (Dec 2026): three Edition 5 stories now have their full text.
+    const full = window.FITR_DEMO_PLACEHOLDERS || [];
+    for (const a of await Store.list('articles')) {
+      const f = full.find(x => x.id === a.id);
+      if (f && /\[Placeholder:/.test(a.body || '')) { a.body = f.body; await Store.save('articles', a); }
+    }
+    // The Principal's account is now the Mudir's (Ammar, 3 Dec 2026).
+    for (const a of await Store.list('allowlist')) {
+      if ((a.email || '').toLowerCase() === 'demo.principal@fiwa.sch.id') await Store.remove('allowlist', a.id);
+    }
+    const have = new Set((await Store.list('allowlist')).map(a => (a.email || '').toLowerCase()));
+    for (const a of rosterAllowlist()) if (a.supervisor && !have.has(a.email)) await Store.save('allowlist', a);
+    for (const c of await Store.list('changes')) {
+      const seed = CHANGELOG_SEED.find(x => x.id === c.id);
+      if (seed && /Principal/.test(c.body || '')) { c.body = seed.body; await Store.save('changes', c); }
+    }
+  }
+
+  // ─── v17 → v21 (Dec 2026) ─────────────────────────────────────────────
+  if (current < 22) {
+    // v18–22 (Dec 2026): change-log entries for choosing the lead story,
+    // the searchable story picker and checking fast typing scores.
     const logged = new Set((await Store.list('changes')).map(c => c.id));
     for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
   }
@@ -5766,9 +6118,10 @@ async function seedIfEmpty() {
   await seedDemoPlaceholders();
 }
 
-/* Placeholder articles from Edition 5 (public/fitr-demo-articles.js), so the
-   pages have something to show while the site is built. Seeded once, and
-   only into a browser with no articles of its own. Remove before launch. */
+/* The Edition 5 articles (src/lib/demo-articles.js, loaded by backend.js
+   only in a build without Supabase), for the in-browser
+   demo. Seeded once, and only into a browser with no articles of its own.
+   On Supabase the same stories come from seed-content.sql. */
 async function seedDemoArticles() {
   const demo = window.FITR_DEMO_ARTICLES;
   if (!Array.isArray(demo) || localStorage.getItem('fitrah:demoSeeded')) return;
@@ -5890,5 +6243,5 @@ async function mountChrome() {
 /* The only door between the engine and React. */
 window.FITR = {
   ready, mountChrome, renderTabs, renderUserArea, setTitle,
-  Router, Pages, Auth, Store, Editor, Modal, SignIn, toast, Weather, WeatherIcons
+  Router, Pages, Auth, Store, Editor, Modal, SignIn, toast, Weather, WeatherIcons, OPEN_HOURS
 };

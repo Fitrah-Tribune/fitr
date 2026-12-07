@@ -9,8 +9,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Tinos:ital,wght@0,400;0,700;1,400;1,700&family=Work+Sans:ital,wght@0,100..900;1,100..900&display=swap" rel="stylesheet" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <script>if(window.pdfjsLib){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';}</script>
+    <!-- pdf.js 3.11.174 (Apache-2.0), kept on our own site (Dec 2026). Every
+         getDocument call passes isEvalSupported: false, the fix for
+         CVE-2024-4367 in this version. -->
+    <script src="/vendor/pdfjs/pdf.min.js"></script>
+    <script>if(window.pdfjsLib){pdfjsLib.GlobalWorkerOptions.workerSrc='/vendor/pdfjs/pdf.worker.min.js';}</script>
   </head>
   <body>
     <div id="root"></div>
@@ -21,8 +24,6 @@
     <!-- src/lib/backend.js resolves this with the Supabase client, or null
          for the in-browser demo. The engine waits for it before any read. -->
     <script>window.FITR_BACKEND = new Promise(function (r) { window.__fitrBackend = r; });</script>
-    <!-- Placeholder Edition 5 articles for the demo. Remove before launch. -->
-    <script src="/fitr-demo-articles.js"></script>
     <script src="/fitr-engine.js"></script>
 
     <script type="module" src="/src/main.jsx"></script>

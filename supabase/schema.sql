@@ -67,9 +67,9 @@ language sql stable security definer set search_path = public as $$
       and not coalesce((data ->> 'supervisor')::boolean, false))
 $$;
 
--- A supervisor (Nov 2026): the Principal, the CAE and the Tribune's
+-- A supervisor (Nov 2026): the Mudir, the CAE and the Tribune's
 -- advisor. An allowlist entry with "supervisor": true and a "title" (their
--- named role, e.g. "Principal"). They read everything the team reads (the
+-- named role, e.g. "Mudir"). They read everything the team reads (the
 -- forum, the editors' inbox, the Newsroom chat, every change-log entry)
 -- and can remove chat messages; they don't publish or run the site.
 create or replace function public.fitr_is_supervisor() returns boolean
@@ -122,6 +122,8 @@ language sql immutable as $$
     when 'allowlist' then 'email'
     when 'typing'    then 'email'
     when 'chat'      then 'authorEmail'
+    when 'readers'   then 'email'
+    when 'blocks'    then 'email'
   end
 $$;
 
@@ -129,7 +131,7 @@ create or replace function public.fitr_known(coll text) returns boolean
 language sql immutable as $$
   select coll in ('articles', 'editions', 'corrections', 'featured', 'newsTabs', 'threads',
                   'tribunees', 'allowlist', 'cases', 'casemsgs', 'drafts', 'typing',
-                  'chat', 'changes')
+                  'chat', 'changes', 'readers', 'blocks', 'settings')
 $$;
 
 -- An article anyone may read: External News that an editor set to Public.
@@ -137,6 +139,127 @@ $$;
 create or replace function public.fitr_article_public(d jsonb) returns boolean
 language sql immutable as $$
   select coalesce(d ->> 'section', '') = 'external' and coalesce(d ->> 'visibility', '') = 'public'
+$$;
+
+-- ── Who may open the site, and when ─────────────────────────────────
+-- The site's switches live in one record, settings/site:
+--   gate:  'readers' (alpha, Dec 2026: only Tribunees, supervisors, admins
+--          and the people on the admin-managed `readers` list get in) or
+--          'open' (any account, under the usual rules).
+--   hours: false (default) or true = the site opens only in FIWA's device
+--          hours, Asia/Jakarta: 09:30–10:00, 12:30–14:10, 15:30–17:50,
+--          20:00–21:00. Admins and supervisors are never shut out. Off
+--          (Ammar, 7 Dec 2026): the school controls device times itself;
+--          the switch stays in case it is wanted later.
+-- With no record, the gate is 'readers' and the hours are off.
+create or replace function public.fitr_settings() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce((select data from public.fitr_records where coll = 'settings' and id = 'site'), '{}'::jsonb)
+$$;
+
+-- The time in Jakarta. Rule tests set fitr.test_now to try other times.
+create or replace function public.fitr_now_wib() returns timestamp
+language sql stable as $$
+  -- Only the database owner (the rule tests) can move the clock.
+  select coalesce(case when session_user = 'postgres' then nullif(current_setting('fitr.test_now', true), '')::timestamp end,
+                  now() at time zone 'Asia/Jakarta')
+$$;
+
+create or replace function public.fitr_open_now() returns boolean
+language sql stable as $$
+  select t >= '09:30' and t < '10:00' or t >= '12:30' and t < '14:10'
+      or t >= '15:30' and t < '17:50' or t >= '20:00' and t < '21:00'
+  from (select public.fitr_now_wib()::time as t) x
+$$;
+
+-- '' when the caller may use the site now; else why not: 'alpha' (not on
+-- the list) or 'hours' (outside opening hours).
+create or replace function public.fitr_gate() returns text
+language plpgsql stable security definer set search_path = public as $$
+declare
+  s  jsonb := public.fitr_settings();
+  me text  := public.fitr_email();
+begin
+  if public.fitr_is_admin() or public.fitr_is_supervisor() then return ''; end if;
+  if coalesce(s ->> 'gate', 'readers') = 'readers'
+     and not (public.fitr_is_tribunee()
+              or (public.fitr_is_fiwa() and exists (
+                    select 1 from public.fitr_records where coll = 'readers' and owner = me))) then
+    return 'alpha';
+  end if;
+  if coalesce((s ->> 'hours')::boolean, false) and not public.fitr_open_now() then return 'hours'; end if;
+  return '';
+end $$;
+
+-- Feedback & Corrections spam (Ammar, Dec 2026): more than 3 notes (or
+-- additions to notes) within a minute shuts the sender out of Feedback &
+-- Corrections for a day. Returns when the block ends, or null.
+create or replace function public.fitr_notes_blocked_until() returns timestamptz
+language sql stable security definer set search_path = public as $$
+  select (to_timestamp((data ->> 'until')::bigint / 1000.0))
+  from public.fitr_records
+  where coll = 'blocks' and owner = public.fitr_email()
+    and (data ->> 'until')::bigint > (extract(epoch from now()) * 1000)::bigint
+  limit 1
+$$;
+
+-- What the site shows before anything else: may this person come in now?
+create or replace function public.fitr_access() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'gate', public.fitr_gate(),
+    'signedIn', public.fitr_email() <> '',
+    'hoursOn', coalesce((public.fitr_settings() ->> 'hours')::boolean, false),
+    'now', to_char(public.fitr_now_wib(), 'YYYY-MM-DD"T"HH24:MI:SS'),
+    'notesBlockedUntil', (extract(epoch from public.fitr_notes_blocked_until()) * 1000)::bigint)
+$$;
+
+-- Student Challenge: a typing record's checked best ({wpm, acc, raw}, or
+-- null) and its score waiting for an admin's check (or null). A best over
+-- 150 wpm that was never approved (saved before the check existed) counts
+-- as waiting, not as a best.
+-- Could a person have typed this? ks = {n: keys pressed, bad: keys not
+-- from a real keyboard, span: ms from first to last key, cv: how uneven the
+-- gaps between keys were (people are uneven; scripts are not), fast: gaps
+-- under 15 ms}. raw wpm × 2.5 is how many characters 30 seconds needs.
+create or replace function public.fitr_typing_keys_ok(ks jsonb, raw numeric) returns boolean
+language plpgsql immutable as $$
+declare n numeric; bad numeric; span numeric; cv numeric; fast numeric;
+begin
+  if ks is null or jsonb_typeof(ks) <> 'object' then return false; end if;
+  begin
+    n := (ks ->> 'n')::numeric; bad := (ks ->> 'bad')::numeric; span := (ks ->> 'span')::numeric;
+    cv := (ks ->> 'cv')::numeric; fast := coalesce((ks ->> 'fast')::numeric, 0);
+  exception when others then return false;
+  end;
+  if n is null or bad is null or span is null or cv is null then return false; end if;
+  if bad > 0 then return false; end if;
+  if raw > 0 and (span < 20000 or span > 40000) then return false; end if;
+  if n < raw * 2.5 * 0.85 or n > raw * 2.5 * 1.8 + 40 then return false; end if;
+  if n >= 30 and cv < 0.15 then return false; end if;
+  if n > 0 and fast / n > 0.25 then return false; end if;
+  return true;
+end $$;
+
+create or replace function public.fitr_typing_best(d jsonb) returns jsonb
+language sql immutable as $$
+  select case
+    when d ->> 'wpm' is null then null
+    when (d ->> 'wpm')::numeric > 150 and not coalesce((d ->> 'verified')::boolean, false) then null
+    else jsonb_strip_nulls(jsonb_build_object('wpm', d -> 'wpm', 'acc', d -> 'acc', 'raw', d -> 'raw',
+                                              'verified', d -> 'verified'))
+  end
+$$;
+
+create or replace function public.fitr_typing_pending(d jsonb) returns jsonb
+language sql immutable as $$
+  select case
+    when d ? 'pending' and (d ->> 'wpm' is null or (d -> 'pending' ->> 'wpm')::numeric
+         > coalesce((public.fitr_typing_best(d) ->> 'wpm')::numeric, -1)) then d -> 'pending'
+    when d ->> 'wpm' is not null and public.fitr_typing_best(d) is null
+      then jsonb_build_object('wpm', d -> 'wpm', 'acc', d -> 'acc', 'raw', d -> 'raw')
+    else null
+  end
 $$;
 
 -- A stored row as the caller is allowed to see it: the JSON plus id and
@@ -182,6 +305,14 @@ begin
     when 'typing' then
       -- The Student Challenge leaderboard is for FIWA accounts.
       if not public.fitr_is_fiwa() then return null; end if;
+      -- Fast scores waiting for a check: only their owner and the admins
+      -- see them; everyone else sees the checked best, or no row at all.
+      out := jsonb_build_object('name', r.data -> 'name', 'seconds', r.data -> 'seconds')
+             || coalesce(public.fitr_typing_best(r.data), '{}'::jsonb);
+      if (mine or admin) and public.fitr_typing_pending(r.data) is not null then
+        out := out || jsonb_build_object('pending', public.fitr_typing_pending(r.data));
+      end if;
+      if out ->> 'wpm' is null and not (out ? 'pending') then return null; end if;
       -- Tribunees take part but don't count towards the final ranking
       -- (Ammar, Nov 2026): the board shows them in grey. Worked out from the
       -- allowlist on every read, never stored or sent by the browser.
@@ -191,6 +322,13 @@ begin
           and not coalesce((a.data ->> 'supervisor')::boolean, false)));
     when 'allowlist' then
       if not (mine or admin) then return null; end if;
+    when 'readers' then
+      -- Who may open the site during alpha: admins only.
+      if not admin then return null; end if;
+    when 'blocks' then
+      if not (mine or admin) then return null; end if;
+    when 'settings' then
+      null;
     when 'cases' then
       -- Supervisors read the editors' inbox like the team does.
       if not (mine or trib or sup) then return null; end if;
@@ -226,7 +364,7 @@ begin
   -- Who may see the email.
   if field is not null and r.owner is not null and (
        mine
-       or (admin and r.coll in ('articles', 'threads', 'tribunees', 'allowlist', 'drafts', 'typing', 'chat'))
+       or (admin and r.coll in ('articles', 'threads', 'tribunees', 'allowlist', 'drafts', 'typing', 'chat', 'readers', 'blocks'))
        or (admin and r.coll = 'casemsgs' and r.data ->> 'side' = 'tribune')
      ) then
     out := out || jsonb_build_object(field, r.owner);
@@ -240,17 +378,19 @@ end $$;
 
 -- ── Read ──────────────────────────────────────────────────────────────
 
+-- Nothing at all for someone the gate keeps out (alpha list, opening hours).
 create or replace function public.fitr_list(coll text) returns setof jsonb
 language sql stable security definer set search_path = public as $$
   select v from (
-    select public.fitr_view(r) as v from public.fitr_records r where r.coll = fitr_list.coll
+    select public.fitr_view(r) as v from public.fitr_records r
+    where r.coll = fitr_list.coll and public.fitr_gate() = ''
   ) s where v is not null
 $$;
 
 create or replace function public.fitr_get(coll text, id text) returns jsonb
 language sql stable security definer set search_path = public as $$
   select public.fitr_view(r) from public.fitr_records r
-  where r.coll = fitr_get.coll and r.id = fitr_get.id
+  where r.coll = fitr_get.coll and r.id = fitr_get.id and public.fitr_gate() = ''
 $$;
 
 -- ── Write ─────────────────────────────────────────────────────────────
@@ -273,14 +413,32 @@ declare
   wpm_   numeric;
   acc_   numeric;
   raw_   numeric;
+  best_  jsonb;
+  pend_  jsonb;
 begin
   if not public.fitr_known(coll) then raise exception 'Unknown collection %', coll; end if;
   if me = '' then raise exception 'Please sign in first'; end if;
+  if public.fitr_gate() = 'alpha' then raise exception 'Fitrah Tribune is open to its testers only for now'; end if;
+  if public.fitr_gate() = 'hours' then raise exception 'Fitrah Tribune is closed right now'; end if;
 
   -- Typing scores: one record per person, named after their account.
   if coll = 'typing' then
     if not public.fitr_is_fiwa() then raise exception 'The Student Challenge is for FIWA accounts'; end if;
-    rid := 'typ-' || substr(md5(me), 1, 16);
+    if item ? 'review' then
+      -- An admin approving or turning down someone's fast score.
+      if not admin then raise exception 'Only admins can check scores'; end if;
+      if rid is null then raise exception 'Which score?'; end if;
+    else
+      rid := 'typ-' || substr(md5(me), 1, 16);
+    end if;
+  end if;
+
+  -- Notes and their messages always get an id made here, unless a sender
+  -- is touching a note that already exists (a new one can't pick its id).
+  if not admin and coll = 'casemsgs' then rid := null; end if;
+  if not admin and coll = 'cases' and rid is not null
+     and not exists (select 1 from public.fitr_records r where r.coll = 'cases' and r.id = rid) then
+    rid := null;
   end if;
 
   if rid is not null then
@@ -291,14 +449,68 @@ begin
            || '-' || substr(md5(random()::text), 1, 5);
   end if;
 
+  -- Feedback spam: a fourth note or addition within a minute blocks the
+  -- sender from Feedback & Corrections for a day. Admins are exempt.
+  -- "New" is decided after the id lookup (security review, Dec 2026: a
+  -- made-up id used to skip this), and notes and additions both count.
+  if not admin and (coll = 'cases' and not exists_ or coll = 'casemsgs' and item ->> 'side' = 'reader') then
+    if public.fitr_notes_blocked_until() is not null then
+      raise exception 'You sent too many notes too quickly. You can write to the editors again after %',
+        to_char(public.fitr_notes_blocked_until() at time zone 'Asia/Jakarta', 'DD Mon, HH24:MI');
+    end if;
+    -- One at a time per sender, so notes fired all at once are counted too.
+    perform pg_advisory_xact_lock(hashtext('notes:' || me));
+    -- New notes are counted against notes, additions against additions
+    -- (a note's first message is saved right after the note itself).
+    if (select count(*) from public.fitr_records m
+        where m.coll = fitr_save.coll and m.owner = me and m.created_at > now() - interval '1 minute'
+          and (fitr_save.coll = 'cases' or m.data ->> 'side' = 'reader')) >= 3 then
+      insert into public.fitr_records (coll, id, owner, data)
+      values ('blocks', 'blk-' || substr(md5(me), 1, 16), me,
+              jsonb_build_object('until', (extract(epoch from now() + interval '1 day') * 1000)::bigint,
+                                 'reason', 'More than 3 notes in a minute'))
+      on conflict on constraint fitr_records_pkey do update set data = excluded.data, updated_at = now();
+      -- The block must outlive this refused save, so it is kept and the
+      -- note is refused without an exception (which would undo the block).
+      return jsonb_build_object('blocked', true);
+    end if;
+  end if;
+
+  -- Security (Dec 2026): ids are written into the site's HTML, so only
+  -- plain ids are accepted (no quotes or brackets that could break out
+  -- into script).
+  if rid !~ '^[A-Za-z0-9][A-Za-z0-9_.@-]{0,120}$' then raise exception 'That id can''t be used'; end if;
+
   -- What gets stored: the JSON without id/timestamps (they are columns)
   -- and without the email (it goes in `owner`).
   data_ := item - 'id' - 'createdAt' - 'updatedAt';
   if field is not null then data_ := data_ - field; end if;
 
+  -- Size limits: stories and drafts can be long; nothing else needs to be.
+  -- An edition number is a number (it is written into the editors' forms).
+  if coalesce(data_ ->> 'edition', '') !~ '^([0-9]{1,4})?$' then raise exception 'The edition must be a number'; end if;
+  if octet_length(data_::text) > (case when coll in ('articles', 'drafts', 'editions') then 300000 else 20000 end) then
+    raise exception 'That is too long to save';
+  end if;
+  if coll in ('cases', 'casemsgs') and length(coalesce(data_ ->> 'body', '')) > 3000 then
+    raise exception 'Keep notes under 3000 characters';
+  end if;
+  -- Picture links go into src="…" and url('…'): only plain links to our
+  -- storage, site paths or inline images (safeUrl() in the engine).
+  if exists (
+    select 1 from jsonb_path_query(data_, 'strict $.**') v
+    where jsonb_typeof(v) = 'object' and exists (
+      select 1 from jsonb_each(v) kv
+      where kv.key in ('photo', 'coverImage', 'image', 'img', 'src', 'thumb', 'frontPage', 'cover')
+        and jsonb_typeof(kv.value) = 'string' and kv.value #>> '{}' <> ''
+        and kv.value #>> '{}' !~ '^(https?://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9/._%~+=&?#,-]*|/([A-Za-z0-9._%~+=&?#,-][A-Za-z0-9/._%~+=&?#,-]*)?|private:[A-Za-z0-9/._-]+|data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+)$'))
+  then
+    raise exception 'That picture link can''t be used';
+  end if;
+
   -- Whose record it is. For Tribunees and the allowlist, an admin sets
   -- the email; for everything else it is whoever first saved it.
-  if coll in ('tribunees', 'allowlist') then
+  if coll in ('tribunees', 'allowlist', 'readers', 'blocks') then
     owner_ := nullif(lower(trim(coalesce(item ->> field, ''))), '');
     if exists_ and not admin then owner_ := old.owner; end if;
   elsif exists_ then
@@ -330,6 +542,11 @@ begin
         if data_ ->> 'category' = 'announcement' and not admin then raise exception 'Only admins can post announcements'; end if;
         if coalesce((data_ ->> 'pinned')::boolean, false) and not admin then raise exception 'Only admins can pin posts'; end if;
       end if;
+      -- The name on a post comes from the account, never the browser.
+      data_ := data_ || jsonb_build_object('author', case when exists_ then old.data -> 'author' else to_jsonb(coalesce(
+        (select t.data ->> 'name' from public.fitr_records t where t.coll = 'tribunees' and t.owner = me limit 1),
+        nullif(auth.jwt() -> 'user_metadata' ->> 'full_name', ''),
+        split_part(me, '@', 1))) end);
 
     when 'tribunees' then
       if not exists_ then
@@ -346,6 +563,14 @@ begin
       if not admin then raise exception 'Only admins can change the allowlist'; end if;
       if owner_ is null then raise exception 'An allowlist entry needs an email'; end if;
 
+    when 'readers', 'settings', 'blocks' then
+      if not admin then raise exception 'Only admins can change who opens the site'; end if;
+      if coll = 'readers' then
+        owner_ := nullif(lower(trim(coalesce(item ->> 'email', ''))), '');
+        if owner_ is null or owner_ not like '%@fiwa.sch.id' then raise exception 'A reader needs a FIWA email'; end if;
+      end if;
+      if coll = 'settings' and rid is distinct from 'site' then raise exception 'Unknown setting'; end if;
+
     when 'drafts' then
       if not trib then raise exception 'Only Tribunees have a Writer''s desk'; end if;
       if exists_ and old.owner is distinct from me then raise exception 'Not your draft'; end if;
@@ -354,6 +579,10 @@ begin
       if not exists_ then
         -- A new note always starts as Received.
         data_ := (data_ - 'closedAt' - 'closedBy') || '{"status": "received"}'::jsonb;
+        -- The reference (FTR-7KQ2) is made here, never by the browser.
+        data_ := data_ || jsonb_build_object('ref', 'FTR-' || (
+          select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 1 + floor(random() * 32)::int, 1), '')
+          from generate_series(1, 4)));
       elsif admin then
         -- A closed note is frozen; the only change allowed is reopening it.
         if public.fitr_final_status(old.data ->> 'status') and public.fitr_final_status(data_ ->> 'status') then
@@ -432,28 +661,73 @@ begin
 
     when 'typing' then
       -- Only plausible 30-second results, and only a person's best is kept.
-      begin
-        wpm_ := round((data_ ->> 'wpm')::numeric);
-        acc_ := round((data_ ->> 'acc')::numeric, 1);
-        raw_ := round((data_ ->> 'raw')::numeric);
-      exception when others then raise exception 'That score could not be saved';
-      end;
-      if wpm_ is null or acc_ is null or raw_ is null
-         or wpm_ < 0 or wpm_ > 250 or acc_ < 0 or acc_ > 100 or raw_ < wpm_ or raw_ > 300 then
-        raise exception 'That score could not be saved';
+      -- Anything over 150 wpm waits for an admin's check (Ammar, Dec 2026,
+      -- after fake 250s on the alpha board): the browser reports the score,
+      -- so a fast one could be typed into the console. It is kept as
+      -- `pending` and shown only to its owner and the admins; the board
+      -- keeps the person's last checked best. See fitr_typing_best().
+      best_ := case when exists_ then public.fitr_typing_best(old.data) end;
+      pend_ := case when exists_ then public.fitr_typing_pending(old.data) end;
+
+      if item ? 'review' then
+        if not exists_ then raise exception 'That score is no longer there'; end if;
+        if pend_ is null then raise exception 'There is no score to check'; end if;
+        owner_ := old.owner;
+        if item ->> 'review' = 'approve'
+           and (best_ is null or (pend_ ->> 'wpm')::numeric > (best_ ->> 'wpm')::numeric) then
+          best_ := (pend_ - 'at') || jsonb_build_object('verified', true);
+        elsif item ->> 'review' not in ('approve', 'reject') then
+          raise exception 'Approve or reject?';
+        end if;
+        data_ := jsonb_build_object('name', old.data -> 'name', 'seconds', 30) || coalesce(best_, '{}'::jsonb);
+      else
+        begin
+          wpm_ := round((data_ ->> 'wpm')::numeric);
+          acc_ := round((data_ ->> 'acc')::numeric, 1);
+          raw_ := round((data_ ->> 'raw')::numeric);
+        exception when others then raise exception 'That score could not be saved';
+        end;
+        if wpm_ is null or acc_ is null or raw_ is null
+           or wpm_ < 0 or wpm_ > 250 or acc_ < 0 or acc_ > 100 or raw_ < wpm_ or raw_ > 300 then
+          raise exception 'That score could not be saved';
+        end if;
+        -- One result per test: a 30-second test can't end twice in 25 seconds.
+        if exists_ and coalesce((old.data ->> 'lastAt')::bigint, 0) > (extract(epoch from now()) * 1000)::bigint - 25000 then
+          raise exception 'That score could not be saved';
+        end if;
+        -- The keys behind the result (Dec 2026, after fake scores). The
+        -- test counts every key pressed (fitr-skin.js) and the database
+        -- checks they could have typed this score, by a person's hands.
+        if not public.fitr_typing_keys_ok(item -> 'ks', raw_) then
+          raise exception 'That score could not be saved';
+        end if;
+        -- Not a new best (counting a fast score already waiting): nothing changes.
+        if (wpm_ <= 150 and coalesce((best_ ->> 'wpm')::numeric, -1) >= wpm_)
+           or (wpm_ > 150 and greatest(coalesce((best_ ->> 'wpm')::numeric, -1),
+                                       coalesce((pend_ ->> 'wpm')::numeric, -1)) >= wpm_) then
+          update public.fitr_records r set data = r.data || jsonb_build_object('lastAt', (extract(epoch from now()) * 1000)::bigint)
+          where r.coll = fitr_save.coll and r.id = rid;
+          return public.fitr_get(coll, rid);
+        end if;
+        owner_ := me;
+        if wpm_ > 150 then
+          pend_ := jsonb_build_object('wpm', wpm_, 'acc', acc_, 'raw', raw_,
+                                      'at', (extract(epoch from now()) * 1000)::bigint);
+        else
+          best_ := jsonb_build_object('wpm', wpm_, 'acc', acc_, 'raw', raw_);
+        end if;
+        data_ := jsonb_build_object(
+          'seconds', 30,
+          -- The name comes from the roster or the Google account, never the browser.
+          'name', coalesce(
+            (select t.data ->> 'name' from public.fitr_records t where t.coll = 'tribunees' and t.owner = me limit 1),
+            nullif(auth.jwt() -> 'user_metadata' ->> 'full_name', ''),
+            nullif(auth.jwt() -> 'user_metadata' ->> 'name', ''),
+            split_part(me, '@', 1)))
+          || coalesce(best_, '{}'::jsonb)
+          || case when pend_ is not null then jsonb_build_object('pending', pend_) else '{}'::jsonb end
+          || jsonb_build_object('lastAt', (extract(epoch from now()) * 1000)::bigint);
       end if;
-      if exists_ and coalesce((old.data ->> 'wpm')::numeric, 0) >= wpm_ then
-        return public.fitr_get(coll, rid);
-      end if;
-      owner_ := me;
-      data_ := jsonb_build_object(
-        'wpm', wpm_, 'acc', acc_, 'raw', raw_, 'seconds', 30,
-        -- The name comes from the roster or the Google account, never the browser.
-        'name', coalesce(
-          (select t.data ->> 'name' from public.fitr_records t where t.coll = 'tribunees' and t.owner = me limit 1),
-          nullif(auth.jwt() -> 'user_metadata' ->> 'full_name', ''),
-          nullif(auth.jwt() -> 'user_metadata' ->> 'name', ''),
-          split_part(me, '@', 1)));
   end case;
 
   if exists_ then
@@ -474,6 +748,7 @@ declare
   admin  boolean := public.fitr_is_admin();
   old    public.fitr_records;
 begin
+  if public.fitr_gate() <> '' then raise exception 'Fitrah Tribune is closed right now'; end if;
   select * into old from public.fitr_records r where r.coll = fitr_remove.coll and r.id = fitr_remove.id;
   if not found then return; end if;
 
@@ -489,6 +764,9 @@ begin
       if old.owner is distinct from me then raise exception 'Not your draft'; end if;
     when 'typing' then
       if not admin then raise exception 'Only admins can remove scores'; end if;
+    when 'readers', 'blocks' then
+      -- Taking someone off the alpha list, or lifting a notes block.
+      if not admin then raise exception 'Only admins can do that'; end if;
     else
       -- Feedback notes, their messages and chat messages are never deleted.
       raise exception 'That can''t be deleted';
@@ -501,7 +779,8 @@ end $$;
 revoke all on function public.fitr_view(public.fitr_records) from public, anon, authenticated;
 grant execute on function public.fitr_list(text), public.fitr_get(text, text),
   public.fitr_save(text, jsonb), public.fitr_remove(text, text),
-  public.fitr_is_tribunee(), public.fitr_is_admin(), public.fitr_is_supervisor()
+  public.fitr_is_tribunee(), public.fitr_is_admin(), public.fitr_is_supervisor(),
+  public.fitr_access()
   to anon, authenticated;
 
 -- =====================================================================
@@ -530,7 +809,7 @@ on conflict (id) do update set public = false, file_size_limit = excluded.file_s
 drop policy if exists "fitr editions: FIWA reads" on storage.objects;
 create policy "fitr editions: FIWA reads" on storage.objects
   for select to authenticated
-  using (bucket_id = 'editions' and public.fitr_is_fiwa());
+  using (bucket_id = 'editions' and public.fitr_is_fiwa() and public.fitr_gate() = '');
 drop policy if exists "fitr editions: admins upload" on storage.objects;
 create policy "fitr editions: admins upload" on storage.objects
   for insert to authenticated
@@ -547,7 +826,17 @@ create policy "fitr editions: admins remove" on storage.objects
 drop policy if exists "fitr media: Tribunees upload" on storage.objects;
 create policy "fitr media: Tribunees upload" on storage.objects
   for insert to authenticated
-  with check (bucket_id = 'media' and public.fitr_is_tribunee());
+  with check (bucket_id = 'media' and public.fitr_is_tribunee() and public.fitr_gate() = '');
+-- Admins can really take a photo down (consent requests, the images ruling).
+drop policy if exists "fitr media: admins remove" on storage.objects;
+create policy "fitr media: admins remove" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'media' and public.fitr_is_admin());
+-- Supabase needs to read an object before deleting it, so admins can.
+drop policy if exists "fitr media: admins read" on storage.objects;
+create policy "fitr media: admins read" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'media' and public.fitr_is_admin());
 
 -- =====================================================================
 --  ONE-OFF DATA FIX (Nov 2026, FIWA-only): safe to re-run.

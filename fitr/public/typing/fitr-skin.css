@@ -62,6 +62,7 @@ footer > div:last-child { display: none !important; }
 [data-setting-key="repeatQuotes"],
 [data-setting-key="britishEnglish"],
 [data-setting-key="lazyMode"],
+[data-setting-key="typingSpeedUnit"],
 [data-setting-key="fontFamily"],
 [data-setting-key="ads"],
 [data-setting-key="cookies"],
