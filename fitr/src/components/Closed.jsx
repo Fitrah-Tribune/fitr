@@ -28,8 +28,9 @@ export default function Closed({ access }) {
         <h2 className="closed-title">Fitrah Tribune is being tested</h2>
         <p className="closed-text">
           For now, only Tribunees and the alpha testers can open the website.
-          Insya’Allah, it’ll be opened for the rest of FIWA.
-          Plz be patient, danke schon!1!
+          Insya’Allah, it’ll be opened for the rest of FIWA. In the mean time, go back to
+          focusing on KBM and the exams bro why are you opening this useless website in the
+          middle of the exam season go back to learning
         </p>
         {access.signedIn ? (
           <p className="closed-who">
