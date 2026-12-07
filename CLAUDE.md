@@ -407,7 +407,7 @@ public user, a non-admin Tribunee, and an admin.
   it.
 - Photos and PDFs picked in the editors are uploaded to the `media` bucket;
   records keep only the link. No base64 in the database. Videos in stories
-  (MP4, WebM, MOV, up to 50 MB; each person uploads at most 60 files a day, 5 of them videos) are uploaded the moment they're added
+  (MP4, WebM, MOV, up to 50 MB; in their own public `video` bucket; each person uploads at most 5 videos and 60 pictures or PDFs a day) are uploaded the moment they're added
   (`Store.uploadFile`); `cleanRichHTML` keeps a `<video>` only when it
   comes from that storage, always with controls and never autoplaying.
 - A story's cover photo is stored whole; `coverAspect` only frames it

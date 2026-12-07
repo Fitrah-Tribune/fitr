@@ -918,9 +918,16 @@ grant execute on function public.fitr_list(text), public.fitr_get(text, text),
 -- =====================================================================
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('media', 'media', true, 52428800,
-        array['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf',
-              'video/mp4', 'video/webm', 'video/quicktime'])
+values ('media', 'media', true, 15728640,
+        array['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf'])
+on conflict (id) do update set public = true, file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+--  Videos in stories (Dec 2026) have a bucket of their own, so the type
+--  the storage server enforces and the daily video limit agree (security
+--  review: a video renamed .png used to count as a picture).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('video', 'video', true, 52428800, array['video/mp4', 'video/webm', 'video/quicktime'])
 on conflict (id) do update set public = true, file_size_limit = excluded.file_size_limit,
   allowed_mime_types = excluded.allowed_mime_types;
 
@@ -950,34 +957,37 @@ create policy "fitr editions: admins remove" on storage.objects
   for delete to authenticated
   using (bucket_id = 'editions' and public.fitr_is_admin());
 
--- Uploads per person per day (security review, Dec 2026: the bucket is
--- public and videos are big): 60 files, of which 5 videos.
-create or replace function public.fitr_upload_ok(name text) returns boolean
+-- Uploads per person per day (security review, Dec 2026: both buckets are
+-- public, and videos are big): 60 pictures or PDFs, and 5 videos.
+drop function if exists public.fitr_upload_ok(text) cascade;
+create or replace function public.fitr_upload_ok(bucket text) returns boolean
 language sql stable security definer set search_path = public, storage as $$
   select auth.uid() is not null
+    and (public.fitr_is_tribunee() or public.fitr_is_supervisor()) and public.fitr_gate() = ''
     and (select count(*) from storage.objects o
-         where o.owner = auth.uid() and o.created_at > now() - interval '1 day') < 60
-    and (fitr_upload_ok.name !~* '\.(mp4|webm|mov)$' or (select count(*) from storage.objects o
-         where o.owner = auth.uid() and o.created_at > now() - interval '1 day'
-           and o.name ~* '\.(mp4|webm|mov)$') < 5)
+         where o.owner = auth.uid() and o.bucket_id = fitr_upload_ok.bucket
+           and o.created_at > now() - interval '1 day') < case fitr_upload_ok.bucket when 'video' then 5 else 60 end
 $$;
 grant execute on function public.fitr_upload_ok(text) to authenticated;
 
 drop policy if exists "fitr media: Tribunees upload" on storage.objects;
 create policy "fitr media: Tribunees upload" on storage.objects
   for insert to authenticated
-  with check (bucket_id = 'media' and (public.fitr_is_tribunee() or public.fitr_is_supervisor()) and public.fitr_gate() = ''
-              and public.fitr_upload_ok(name));
+  with check (bucket_id = 'media' and public.fitr_upload_ok('media'));
+drop policy if exists "fitr video: Tribunees upload" on storage.objects;
+create policy "fitr video: Tribunees upload" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'video' and public.fitr_upload_ok('video'));
 -- Admins can really take a photo down (consent requests, the images ruling).
 drop policy if exists "fitr media: admins remove" on storage.objects;
 create policy "fitr media: admins remove" on storage.objects
   for delete to authenticated
-  using (bucket_id = 'media' and public.fitr_is_admin());
+  using (bucket_id in ('media', 'video') and public.fitr_is_admin());
 -- Supabase needs to read an object before deleting it, so admins can.
 drop policy if exists "fitr media: admins read" on storage.objects;
 create policy "fitr media: admins read" on storage.objects
   for select to authenticated
-  using (bucket_id = 'media' and public.fitr_is_admin());
+  using (bucket_id in ('media', 'video') and public.fitr_is_admin());
 
 -- =====================================================================
 --  ONE-OFF DATA FIX (Nov 2026, FIWA-only): safe to re-run.

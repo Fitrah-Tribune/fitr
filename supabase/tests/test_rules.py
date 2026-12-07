@@ -193,12 +193,12 @@ def upq(name):
     ok, out = q(None, "select 1")  # warm
     r = raw(f"""begin; set local role authenticated; select set_config('request.jwt.claims', '{{"email":"khal@fiwa.sch.id","sub":"{U1}"}}', true); select public.fitr_upload_ok('{name}'); commit;""")
     return r[1].split('\n')[-1] == 't'
-check('an upload is allowed', upq('articles/a.jpg'))
-raw(f"insert into storage.objects(bucket_id,name,owner) select 'media','articles/v'||g||'.mp4','{U1}' from generate_series(1,5) g")
-check('a sixth video in a day is refused', not upq('articles/x.mp4'))
-check('pictures still go up after five videos', upq('articles/b.jpg'))
-raw(f"insert into storage.objects(bucket_id,name,owner) select 'media','articles/p'||g||'.jpg','{U1}' from generate_series(1,55) g")
-check('the 61st upload in a day is refused', not upq('articles/c.jpg'))
+check('an upload is allowed', upq('media'))
+raw(f"insert into storage.objects(bucket_id,name,owner) select 'video','articles/v'||g||'.mp4','{U1}' from generate_series(1,5) g")
+check('a sixth video in a day is refused', not upq('video'))
+check('pictures still go up after five videos', upq('media'))
+raw(f"insert into storage.objects(bucket_id,name,owner) select 'media','articles/p'||g||'.png','{U1}' from generate_series(1,60) g")
+check('the 61st picture in a day is refused', not upq('media'))
 raw("delete from storage.objects")
 check('timestamps are milliseconds', isinstance(art['createdAt'],int) and art['createdAt']>1.7e12)
 

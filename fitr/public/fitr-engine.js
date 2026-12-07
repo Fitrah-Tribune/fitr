@@ -97,7 +97,7 @@ const supabaseDriver = {
   CACHE_MS: 30000,
   _uploads: new Map(),        // data: URL → its uploaded link, this session
   // Uploads per person per day (fitr_upload_ok in schema.sql).
-  UPLOAD_LIMIT: 'You’ve reached today’s upload limit (60 files a day, 5 of them videos). Try again tomorrow.',
+  UPLOAD_LIMIT: 'You’ve reached today’s upload limit (60 pictures and 5 videos a day). Try again tomorrow.',
 
   async _rpc(fn, args) {
     const { data, error } = await this.client.rpc(fn, args);
@@ -192,7 +192,8 @@ const supabaseDriver = {
       .map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
     const ext = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' }[file.type] || 'bin';
     const path = `${coll}/${hash}.${ext}`;
-    const bucket = this.client.storage.from('media');
+    // Videos have a bucket of their own (50 MB, 5 a day per person).
+    const bucket = this.client.storage.from('video');
     const { error } = await bucket.upload(path, file, { contentType: file.type, upsert: false });
     if (error && /row-level security|policy/i.test(error.message)) throw new Error(this.UPLOAD_LIMIT);
     if (error && !/exists|duplicate/i.test(error.message)) throw new Error(error.message);
@@ -2754,7 +2755,7 @@ function richImageOk(v) {
 function richVideoOk(v) {
   if (!Store.remote && /^data:video\/(mp4|webm|quicktime);/.test(v)) return true;
   const origin = mediaOrigin();
-  return !!origin && v.startsWith(origin.toLowerCase() + '/storage/v1/object/public/media/');
+  return !!origin && v.startsWith(origin.toLowerCase() + '/storage/v1/object/public/video/');
 }
 function cleanStyle(el) {
   const raw = el.getAttribute('style') || '';
