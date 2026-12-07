@@ -418,27 +418,6 @@ begin
   if public.fitr_gate() = 'alpha' then raise exception 'Fitrah Tribune is open to its testers only for now'; end if;
   if public.fitr_gate() = 'hours' then raise exception 'Fitrah Tribune is closed right now'; end if;
 
-  -- Feedback spam: a fourth note or addition within a minute blocks the
-  -- sender from Feedback & Corrections for a day. Admins are exempt.
-  if not admin and (coll = 'cases' and (item ->> 'id') is null or coll = 'casemsgs' and item ->> 'side' = 'reader') then
-    if public.fitr_notes_blocked_until() is not null then
-      raise exception 'You sent too many notes too quickly. You can write to the editors again after %',
-        to_char(public.fitr_notes_blocked_until() at time zone 'Asia/Jakarta', 'DD Mon, HH24:MI');
-    end if;
-    if (select count(*) from public.fitr_records m
-        where m.coll = 'casemsgs' and m.owner = me and m.data ->> 'side' = 'reader'
-          and m.created_at > now() - interval '1 minute') >= 3 then
-      insert into public.fitr_records (coll, id, owner, data)
-      values ('blocks', 'blk-' || substr(md5(me), 1, 16), me,
-              jsonb_build_object('until', (extract(epoch from now() + interval '1 day') * 1000)::bigint,
-                                 'reason', 'More than 3 notes in a minute'))
-      on conflict on constraint fitr_records_pkey do update set data = excluded.data, updated_at = now();
-      -- The block must outlive this refused save, so it is kept and the
-      -- note is refused without an exception (which would undo the block).
-      return jsonb_build_object('blocked', true);
-    end if;
-  end if;
-
   -- Typing scores: one record per person, named after their account.
   if coll = 'typing' then
     if not public.fitr_is_fiwa() then raise exception 'The Student Challenge is for FIWA accounts'; end if;
@@ -451,12 +430,45 @@ begin
     end if;
   end if;
 
+  -- Notes and their messages always get an id made here, unless a sender
+  -- is touching a note that already exists (a new one can't pick its id).
+  if not admin and coll = 'casemsgs' then rid := null; end if;
+  if not admin and coll = 'cases' and rid is not null
+     and not exists (select 1 from public.fitr_records r where r.coll = 'cases' and r.id = rid) then
+    rid := null;
+  end if;
+
   if rid is not null then
     select * into old from public.fitr_records r where r.coll = fitr_save.coll and r.id = rid for update;
     exists_ := found;
   else
     rid := left(coll, 3) || '-' || (extract(epoch from clock_timestamp()) * 1000)::bigint
            || '-' || substr(md5(random()::text), 1, 5);
+  end if;
+
+  -- Feedback spam: a fourth note or addition within a minute blocks the
+  -- sender from Feedback & Corrections for a day. Admins are exempt.
+  -- "New" is decided after the id lookup (security review, Dec 2026: a
+  -- made-up id used to skip this), and notes and additions both count.
+  if not admin and (coll = 'cases' and not exists_ or coll = 'casemsgs' and item ->> 'side' = 'reader') then
+    if public.fitr_notes_blocked_until() is not null then
+      raise exception 'You sent too many notes too quickly. You can write to the editors again after %',
+        to_char(public.fitr_notes_blocked_until() at time zone 'Asia/Jakarta', 'DD Mon, HH24:MI');
+    end if;
+    -- New notes are counted against notes, additions against additions
+    -- (a note's first message is saved right after the note itself).
+    if (select count(*) from public.fitr_records m
+        where m.coll = fitr_save.coll and m.owner = me and m.created_at > now() - interval '1 minute'
+          and (fitr_save.coll = 'cases' or m.data ->> 'side' = 'reader')) >= 3 then
+      insert into public.fitr_records (coll, id, owner, data)
+      values ('blocks', 'blk-' || substr(md5(me), 1, 16), me,
+              jsonb_build_object('until', (extract(epoch from now() + interval '1 day') * 1000)::bigint,
+                                 'reason', 'More than 3 notes in a minute'))
+      on conflict on constraint fitr_records_pkey do update set data = excluded.data, updated_at = now();
+      -- The block must outlive this refused save, so it is kept and the
+      -- note is refused without an exception (which would undo the block).
+      return jsonb_build_object('blocked', true);
+    end if;
   end if;
 
   -- Security (Dec 2026): ids are written into the site's HTML, so only
@@ -470,6 +482,8 @@ begin
   if field is not null then data_ := data_ - field; end if;
 
   -- Size limits: stories and drafts can be long; nothing else needs to be.
+  -- An edition number is a number (it is written into the editors' forms).
+  if coalesce(data_ ->> 'edition', '') !~ '^([0-9]{1,4})?$' then raise exception 'The edition must be a number'; end if;
   if octet_length(data_::text) > (case when coll in ('articles', 'drafts', 'editions') then 300000 else 20000 end) then
     raise exception 'That is too long to save';
   end if;

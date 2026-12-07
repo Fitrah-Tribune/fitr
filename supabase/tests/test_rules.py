@@ -386,8 +386,21 @@ check('admins see who is blocked', len(blk)==1 and blk[0].get('email')==SPAM, bl
 check('a student cannot see the blocks', lst(FIWA,'blocks')==[] )
 check('admin lifts a block', rm(ADMIN,'blocks',blk[0]['id'])[0] and q(SPAM,"select public.fitr_access() ->> 'notesBlockedUntil'")[1]=='')
 
+# Security round 3: made-up ids and notes without messages still count.
+SP2='spammer2@fiwa.sch.id'
+def idnote(who, i):
+    ok,out = save(who,'cases',{'id':f'case-mine-{i}','kind':'tip'})
+    if not ok: return False, out
+    return (False,'blocked') if json.loads(out).get('blocked') else (True, out)
+res = [idnote(SP2, i) for i in range(5)]
+check('notes with made-up ids still hit the limit', [r[0] for r in res]==[True,True,True,False,False], res)
+ok,out = res[0]
+check('a new note never keeps a made-up id', ok and json.loads(out)['id']!='case-mine-0', out)
+check('an edition must be a number', not save(KHAL,'drafts',{'id':'draft-khal-ed','fields':{},'edition':'"><img src=x onerror=alert(1)>'})[0])
+check('a numeric edition is fine', save(ADMIN,'corrections',{'edition':6,'note':'x'})[0])
+
 # Security round 1 (Dec 2026)
-check('an id that could break out into script is refused', not save(PUB,'cases',{'id':"x');alert(1)//",'kind':'tip'})[0])
+check('an id that could break out into script is refused', not save(KHAL,'drafts',{'id':"x');alert(1)//",'fields':{}})[0])
 check('a picture link with quotes is refused', not save(KHAL,'threads',{'body':'hi','photo':'x" onerror="alert(1)','category':'general'})[0])
 check('a storage picture link is fine', save(KHAL,'threads',{'body':'hi','photo':'https://abc.supabase.co/storage/v1/object/public/media/a.jpg','category':'general'})[0])
 check('nested picture links are checked too', not save(KHAL,'drafts',{'id':'draft-khal-x','fields':{'coverImage':"');}<script>"}})[0])

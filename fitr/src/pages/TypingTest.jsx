@@ -43,6 +43,7 @@ export default function TypingTest() {
   }, [ready, version])
 
   const onResult = useCallback(async (result) => {
+    if (result.unit && result.unit !== 'wpm') { setSave({ state: 'unit', unit: result.unit }); return }
     if (!counts(result.testType)) { setSave({ state: 'skipped', testType: result.testType }); return }
     setSave({ state: 'saving' })
     try {
@@ -136,6 +137,7 @@ function MonkeyFrame({ onResult, onOpenBoard }) {
         acc: Math.round(num(d.acc) * 10) / 10,
         raw: Math.round(num(d.raw)),
         testType: String(d.testType || '').replace(/\s+/g, ' ').trim(),
+        unit: String(d.unit || '').trim().toLowerCase(),
         // The keys behind the result; the database checks them.
         ks: d.ks && typeof d.ks === 'object' ? {
           n: Number(d.ks.n) || 0, bad: Number(d.ks.bad) || 0, span: Number(d.ks.span) || 0,
@@ -164,6 +166,7 @@ function SaveNote({ save, onOpenBoard }) {
     : save.state === 'waiting' ? (save.fresh
       ? `${save.wpm} wpm! Scores over ${CHECK_WPM} wpm go on the leaderboard once an admin has checked them. ${save.kept && save.kept.wpm != null ? `Until then your best on the board is ${save.kept.wpm} wpm.` : ''}`
       : `${save.wpm} wpm. You already have a faster score waiting for an admin’s check.`)
+    : save.state === 'unit' ? `That speed was in ${save.unit}, so it wasn’t saved. Set the speed unit back to wpm in Settings for the leaderboard.`
     : save.state === 'skipped' ? `That was a “${save.testType}” test, so it doesn’t count. Switch to time 30, English for the leaderboard.`
       : save.state === 'error' ? `Couldn’t save this score: ${save.message}`
         : save.tribunee ? (save.best

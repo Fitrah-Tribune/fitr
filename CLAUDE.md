@@ -259,6 +259,15 @@ News stories an editor made Public, and the corrections to those stories.
   Never write a stored value into HTML without `escapeHtml`/`safeUrl`.
 - Names on forum posts and note references (FTR-7KQ2) are set by the
   database, never the browser.
+- Story, post and bio HTML goes through `cleanRichHTML()`: only listed
+  style properties (nothing that positions an element), no backslashes in
+  styles, only the editor's classes (`rte-*`, `drop-cap`), pictures only
+  from the site or its own `media` storage, and `rel="noopener noreferrer"`
+  on outside links.
+- The Edition 5 demo stories (`src/lib/demo-articles.js`) are only built
+  into a demo build (no Supabase keys); on the real site they come from the
+  database, behind its rules.
+- New feedback notes and messages always get their id from the database.
 
 **Forum (a feed, not a discussion board)**
 - Only Tribunees can post. Only FIWA accounts read it.
@@ -311,6 +320,8 @@ News stories an editor made Public, and the corrections to those stories.
   two results within 25 seconds (`fitr_typing_keys_ok`).
 - Only Monkeytype's "time 30, English" results count; other modes are
   shown but not saved.
+- The speed unit is fixed to wpm (`fitr-skin.js`) and its setting hidden; a
+  result in another unit (cpm showed 50 wpm as 250) is not saved.
 
 **Newsroom chat** (`chat`)
 - Only Tribunees and supervisors read or write it. The name and named role

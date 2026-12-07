@@ -1002,7 +1002,7 @@ const Editor = {
             </div>
             <div class="field">
               <label>Also in print? Edition number</label>
-              <input type="number" id="art-edition" value="${a.edition || ''}" placeholder="Leave empty for web-only" min="1" />
+              <input type="number" id="art-edition" value="${escapeHtml(String(a.edition || ''))}" placeholder="Leave empty for web-only" min="1" />
               <div class="field-hint">Adds “In print · Edition N” to the byline.</div>
             </div>
             ${!isEditing ? `
@@ -1685,7 +1685,7 @@ const Editor = {
         </div>
         <div class="field">
           <label>Edition number (optional)</label>
-          <input type="number" id="corr-edition" value="${c.edition || ''}" placeholder="leave blank for online-only" min="1" />
+          <input type="number" id="corr-edition" value="${escapeHtml(String(c.edition || ''))}" placeholder="leave blank for online-only" min="1" />
         </div>
         <div class="field">
           <label>Description of the correction</label>
@@ -2587,6 +2587,37 @@ function inertBody(html) {
 function htmlText(html) {
   return (inertBody(html).textContent || '').replace(/\s+/g, ' ').trim();
 }
+/* Security review (Dec 2026): a story's own styles may only format text
+   and pictures, never place anything over the page (a fake sign-in screen
+   covering the site), so only these properties are kept, and a style with
+   a backslash (CSS escapes) is dropped whole. Classes are only the
+   editor's own; pictures only come from the site or its own storage (an
+   outside picture could log every reader's address). */
+const RICH_STYLE = new Set(['text-align', 'font-weight', 'font-style', 'text-decoration', 'text-decoration-line',
+  'color', 'background-color', 'font-size', 'font-family', 'line-height', 'width', 'max-width', 'height',
+  'aspect-ratio', 'object-fit', 'object-position', 'float', 'margin', 'margin-top', 'margin-right',
+  'margin-bottom', 'margin-left', 'vertical-align']);
+const RICH_CLASS = /^(rte-[a-z-]+|drop-cap)$/;
+function mediaOrigin() {
+  try { return new URL(supabaseDriver.client.supabaseUrl).origin; } catch { return ''; }
+}
+function richImageOk(v) {
+  if (/^data:image\/(png|jpe?g|gif|webp);/.test(v) || /^\/(?!\/)/.test(v)) return true;
+  const origin = mediaOrigin();
+  return !!origin && v.startsWith(origin.toLowerCase() + '/storage/v1/object/public/media/');
+}
+function cleanStyle(el) {
+  const raw = el.getAttribute('style') || '';
+  if (/[\\]|url\(|expression|javascript:|image-set|@import/i.test(raw)) { el.removeAttribute('style'); return; }
+  const keep = [];
+  for (let i = 0; i < el.style.length; i++) {
+    const prop = el.style[i], val = el.style.getPropertyValue(prop);
+    if (!RICH_STYLE.has(prop)) continue;
+    if (prop.startsWith('margin') && /-/.test(val.replace(/var\(--[a-z-]+\)/g, ''))) continue;   // no negative margins
+    keep.push(`${prop}: ${val}`);
+  }
+  if (keep.length) el.setAttribute('style', keep.join('; ')); else el.removeAttribute('style');
+}
 function cleanRichHTML(html) {
   const body = inertBody(html);
   const walk = (node) => {
@@ -2598,11 +2629,20 @@ function cleanRichHTML(html) {
         const v = value.trim().toLowerCase();
         const ok = RICH_ATTRS.has(name)
           && !(name === 'href' && !/^(https?:|mailto:|\/|#)/.test(v))
-          && !(name === 'src' && !/^(https:|\/|data:image\/(png|jpe?g|gif|webp);)/.test(v))
-          && !(name === 'style' && /url\(|expression|javascript:/.test(v));
+          && !(name === 'src' && !richImageOk(v));
         if (!ok) el.removeAttribute(name);
       }
-      if (el.tagName === 'A' && el.getAttribute('target') === '_blank') el.setAttribute('rel', 'noopener');
+      if (el.hasAttribute('style')) cleanStyle(el);
+      if (el.hasAttribute('class')) {
+        const cls = el.getAttribute('class').split(/\s+/).filter(c => RICH_CLASS.test(c));
+        if (cls.length) el.setAttribute('class', cls.join(' ')); else el.removeAttribute('class');
+      }
+      if (el.tagName === 'IMG' && !el.hasAttribute('src')) { el.remove(); continue; }
+      if (el.tagName === 'A') {
+        const href = (el.getAttribute('href') || '').trim();
+        const outside = /^https?:/i.test(href) && (() => { try { return new URL(href).origin !== location.origin; } catch { return true; } })();
+        if (outside || el.getAttribute('target') === '_blank') el.setAttribute('rel', 'noopener noreferrer');
+      }
     }
   };
   walk(body);
@@ -5557,7 +5597,7 @@ const groupByDivision = (people) => {
    any role text customised by the tribunees themselves are preserved.
    ===================================================================== */
 
-const SCHEMA_VERSION = 21;
+const SCHEMA_VERSION = 22;
 
 /* ─── THE ROSTER — EDIT THIS LIST as tribunees join or leave ───────────
    One list for both the first-time seed and the migrations.
@@ -5753,7 +5793,14 @@ const CHANGELOG_SEED = [
   "date": "2026-12-07",
   "audience": "fiwa",
   "title": "Limits on notes and Typing Test results",
-  "body": "Sending more than three notes to the editors within a minute pauses Feedback & Corrections for your account for a day. Typing Test results are now checked against the keys you actually pressed, so scores made by scripts are refused."
+  "body": "Sending more than three notes to the editors within a minute pauses Feedback & Corrections for your account for a day. Typing Test results are now checked against the keys you actually pressed, so scores made by scripts are refused. The test always measures in words per minute (other speed units, like characters per minute, aren’t saved)."
+ },
+ {
+  "id": "chg-2026-12-07-story-pictures",
+  "date": "2026-12-07",
+  "audience": "tribunees",
+  "title": "Pictures and styles in stories",
+  "body": "Pictures in stories, posts and bios now have to be uploaded to the site; pictures linked from other websites don’t show (they could track readers). Text styles still work, but a story can no longer place anything over the rest of the page."
  },
  {
   "id": "chg-2026-12-07-staff-hours",
@@ -6030,8 +6077,8 @@ async function migrateLegacyData() {
   }
 
   // ─── v17 → v21 (Dec 2026) ─────────────────────────────────────────────
-  if (current < 21) {
-    // v18–20 (Dec 2026): change-log entries for choosing the lead story,
+  if (current < 22) {
+    // v18–22 (Dec 2026): change-log entries for choosing the lead story,
     // the searchable story picker and checking fast typing scores.
     const logged = new Set((await Store.list('changes')).map(c => c.id));
     for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
@@ -6071,7 +6118,8 @@ async function seedIfEmpty() {
   await seedDemoPlaceholders();
 }
 
-/* The Edition 5 articles (public/fitr-demo-articles.js), for the in-browser
+/* The Edition 5 articles (src/lib/demo-articles.js, loaded by backend.js
+   only in a build without Supabase), for the in-browser
    demo. Seeded once, and only into a browser with no articles of its own.
    On Supabase the same stories come from seed-content.sql. */
 async function seedDemoArticles() {

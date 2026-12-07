@@ -22,6 +22,9 @@
     Object.assign(cfg, {
       mode: 'time', time: 30, language: 'english', punctuation: false, numbers: false,
       funbox: [], lazyMode: false, britishEnglish: false,
+      // Speed in words per minute: other units (cpm, wps…) would be read
+      // as wpm by the leaderboard (Dec 2026: 50 wpm showed as 250 cpm).
+      typingSpeedUnit: 'wpm',
       // The Tribune's colours, as Monkeytype's own custom theme so the
       // result chart and everything else it draws match the site:
       // paper, gold, navy caret, muted ink, deep paper, ink, errors.
@@ -70,11 +73,12 @@
     if (!box || box.classList.contains('hidden')) { sent = null; return; }
     var wpm = shown('#result .stats .wpm .bottom'), acc = shown('#result .stats .acc .bottom');
     var raw = shown('#result .morestats .raw .bottom'), type = shown('#result .morestats .testType .bottom');
+    var unit = shown('#result .stats .wpm .top .text').toLowerCase();
     if (!wpm || wpm === '-' || !acc || acc === '-') return;
-    var key = [wpm, acc, raw, type].join('|');
+    var key = [wpm, acc, raw, type, unit].join('|');
     if (key === sent) return;
     sent = key;
-    window.parent.postMessage({ type: 'fitr-typing-result', wpm: wpm, acc: acc, raw: raw, testType: type,
+    window.parent.postMessage({ type: 'fitr-typing-result', wpm: wpm, acc: acc, raw: raw, testType: type, unit: unit,
       exactWpm: label('#result .stats .wpm .bottom') || wpm, ks: keyStats() }, location.origin);
     keys = [];
   }
