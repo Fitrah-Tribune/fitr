@@ -55,6 +55,16 @@ const localStorageDriver = {
     const items = this._read(coll).filter(i => i.id !== id);
     this._write(coll, items);
   },
+  // The demo has no file storage: small files are kept inline.
+  async uploadFile(coll, file) {
+    if (file.size > 4 * 1024 * 1024) throw new Error('the demo only keeps files under 4 MB');
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(new Error('File read failed'));
+      r.readAsDataURL(file);
+    });
+  },
 
   async signIn(email, password) {
     if (!email || !password) throw new Error('Email and password required');
@@ -172,6 +182,19 @@ const supabaseDriver = {
     return priv ? `private:${path}` : bucket.getPublicUrl(path).data.publicUrl;
   },
 
+  // A file uploaded as it is (videos, Dec 2026), named by its content.
+  async uploadFile(coll, file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
+      .map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+    const ext = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' }[file.type] || 'bin';
+    const path = `${coll}/${hash}.${ext}`;
+    const bucket = this.client.storage.from('media');
+    const { error } = await bucket.upload(path, file, { contentType: file.type, upsert: false });
+    if (error && !/exists|duplicate/i.test(error.message)) throw new Error(error.message);
+    return bucket.getPublicUrl(path).data.publicUrl;
+  },
+
   /* A link for a stored file. "private:<file>" is in the private editions
      bucket: the database hands out a link that works for an hour, and only
      to FIWA accounts. Anything else is already a link. */
@@ -252,6 +275,7 @@ const Store = {
   async get(coll, id)        { return (await pickDriver).get(coll, id); },
   async save(coll, item)     { return (await pickDriver).save(coll, item); },
   async remove(coll, id)     { return (await pickDriver).remove(coll, id); },
+  async uploadFile(coll, f)  { return (await pickDriver).uploadFile(coll, f); },
   async signIn(email, pw)    { return (await pickDriver).signIn(email, pw); },
   async signOut()            { return (await pickDriver).signOut(); },
   async getCurrentUser()     { return (await pickDriver).getCurrentUser(); },
@@ -353,6 +377,20 @@ const Auth = {
     const a = await this._entry();
     return !!a && !!a.supervisor;
   },
+
+  /* The three checks before a story goes live (Ammar, Dec 2026). Editors:
+     the admins and anyone with editor: true on the allowlist. The CAE and
+     the Advisor: review: 'cae' / 'advisor'. The database decides the same
+     (fitr_can_review in supabase/schema.sql). */
+  async canReview(stage) {
+    const a = await this._entry();
+    if (!a) return false;
+    if (stage === 'editors') return (!!a.admin && !a.supervisor) || !!a.editor;
+    if (stage === 'cae') return a.review === 'cae';
+    if (stage === 'advisor') return a.review === 'advisor';
+    return false;
+  },
+  async isEditor() { return this.canReview('editors'); },
 
   // A supervisor or a Tribunee: who may use the Newsroom chat.
   async isNewsroom() {
@@ -587,6 +625,7 @@ const ROUTE_PATHS = {
   article:     '/article',
   tribunee:    '/tribunee',
   write:       '/write',
+  review:      '/review',
   more:        '/more'
 };
 
@@ -683,7 +722,7 @@ function setTitle(name) {
 }
 
 // Pages without their own tab light up the tab they belong to.
-const TAB_FOR_PAGE = { article: 'news', tribunee: 'about' };
+const TAB_FOR_PAGE = { article: 'news', tribunee: 'about', review: 'corrections' };
 
 // For the Tribunees and supervisors, Feedback & Corrections is the Newsroom
 // (Nov 2026): the same tab and URL, holding the chat, the editors' inbox
@@ -714,12 +753,18 @@ async function renderUserArea() {
     `;
   } else {
     const editingActive = Editor.active;
+    // Stories being checked (Dec 2026): the count is what waits on you.
+    const room = await Auth.isNewsroom();
+    const waiting = room ? (await Reviews.waiting().catch(() => [])).length : 0;
     slot.innerHTML = `
       ${isTribunee ? `<button class="btn-ghost btn-write" style="display:inline-flex" onclick="Router.go('write')">Write</button>` : ''}
+      ${room ? `<button class="btn-ghost btn-checks${waiting ? ' has-waiting' : ''}" style="display:inline-flex" onclick="Router.go('review')" title="Stories being checked">Checks${waiting ? `<span class="checks-count">${waiting}</span>` : ''}</button>` : ''}
       ${isTribunee ? `<button class="btn-ghost ${editingActive ? 'editing-active' : ''}" style="display:inline-flex" onclick="Editor.toggle(${!editingActive})">${editingActive ? 'Exit editing' : 'Editing mode'}</button>` : ''}
       <span class="tier-badge ${user.tier}${title && title !== 'Admin' ? ' titled' : ''}">${title && title !== 'Admin' ? escapeHtml(title) : user.tier === 'fiwa' ? 'FIWA' : 'Public'}</span>
-      <span class="user-name">${escapeHtml(user.name)}</span>
-      <div class="user-avatar">${initials(user.name)}</div>
+      ${isTribunee
+        ? `<button class="user-name user-name-link" title="Your profile" onclick="Editor.openMyProfile()">${escapeHtml(user.name)}</button>`
+        : `<span class="user-name">${escapeHtml(user.name)}</span>`}
+      <div class="user-avatar"${isTribunee ? ' role="button" title="Your profile" style="cursor:pointer" onclick="Editor.openMyProfile()"' : ''}>${initials(user.name)}</div>
       <button class="btn-signout" onclick="SignIn.signOut()">Sign out</button>
     `;
   }
@@ -873,7 +918,9 @@ const Editor = {
     s.flushDraft();
     Modal.open({
       title: 'Leave the Writer’s desk?',
-      body: `<p class="desk-leave-text">Your changes aren’t published yet. They’re saved as a draft, and come back when you open ${s.isEditing ? 'this article’s editor' : 'the Writer’s desk'} again.</p>`,
+      body: s.review
+        ? `<p class="desk-leave-text">Your fixes to this story aren’t saved. If you leave now, they’re lost.</p>`
+        : `<p class="desk-leave-text">Your changes aren’t sent yet. They’re saved as a draft, and come back when you open ${s.isEditing ? 'this story’s editor' : 'the Writer’s desk'} again.</p>`,
       foot: `<button class="btn-ghost" id="desk-stay">Keep writing</button><button class="btn-navy" id="desk-leave">Leave</button>`
     });
     $('#desk-stay').onclick = () => Modal.close();
@@ -884,35 +931,60 @@ const Editor = {
   /* Builds the Writer's desk into `root`. The page column shows the story in
      the reader's own fonts; settings sit in the side panel. Field ids
      (#art-*) are what saveArticle reads. */
-  async mountDesk(root, existing = null) {
-    const isEditing = !!(existing && existing.id);
+  async mountDesk(root, existing = null, review = null) {
+    // Three ways in (Dec 2026): a new story, a published story, or a story
+    // being checked (review). Stories being checked have no drafts: fixes
+    // are saved on the story itself.
+    const isEditing = review ? !!review.articleId : !!(existing && existing.id);
+    if (review && !existing && review.articleId) existing = { id: review.articleId };
+    const me = (Auth.current().email || '').toLowerCase();
+    const isWriter = review && (review.writerEmail || '').toLowerCase() === me;
+    const holds = review ? (review.stage === 'returned' ? isWriter : await Auth.canReview(review.stage)) : false;
+    const editor = await Auth.isEditor();
     const draftId = Editor._draftId(isEditing ? existing.id : null);
-    const draft = await Store.get('drafts', draftId);
-    const a = { ...(existing || {}), ...(draft ? draft.fields : {}) };
+    const draft = review ? null : await Store.get('drafts', draftId);
+    const a = review ? { ...review.fields } : { ...(existing || {}), ...(draft ? draft.fields : {}) };
+    // What the gold button does, and what the bar says.
+    const mode = review ? (review.stage === 'returned' ? 'resend' : 'fix')
+      : isEditing ? (editor ? 'save' : 'propose') : 'send';
+    const MODE_LABEL = { send: 'Send for checking', propose: 'Send changes for checking', save: 'Save changes', resend: 'Send in again', fix: 'Save fixes' };
+    const statusText = review
+      ? (review.stage === 'returned' ? 'Sent back to the writer' : `Being checked: ${Reviews.stageLabel(review.stage)}`)
+      : isEditing ? (editor ? 'Editing a published story' : 'Changes to a published story')
+      : 'New story';
+    const lastNote = review ? [...(review.log || [])].reverse().find(l => l.act === 'returned') : null;
     const articleState = {
       coverImage: a.coverImage || null,
       coverAspect: parseAspect(a.coverAspect, 16/9),
-      coverFit: a.coverFit === 'letterbox' ? 'letterbox' : 'crop',
+      // New stories keep the photo's own shape (Ammar, Dec 2026).
+      coverOriginal: a.coverImage ? !!a.coverOriginal : a.coverOriginal !== false,
+      coverFit: 'crop',
       bodyEditor: null
     };
     Editor._articleState = articleState;
 
     const tribunees = (await Store.list('tribunees')).slice().sort((x, y) => (x.name || '').localeCompare(y.name || ''));
     const writers = (a.author || Auth.current().name || '').split(/\s*(?:&|,|\band\b)\s*/).filter(Boolean);
-    const emptyCover = 'Click to add a cover photo (optional)';
+    const emptyCover = `<span class="desk-cover-empty">${RichEditor.ICONS ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${RichEditor.ICONS.image}"/></svg>` : ''}<b>Add a cover photo</b><span>Click, paste or drop a picture here (optional)</span></span>`;
 
     root.innerHTML = `
       <div class="desk">
         <div class="desk-bar">
-          <a class="desk-back" onclick="Router.go(${isEditing ? `'article/${existing.id}'` : `'news'`})">← Back</a>
+          <a class="desk-back" onclick="Router.go(${review ? `'review/${review.id}'` : isEditing ? `'article/${existing.id}'` : `'news'`})">← Back</a>
           <span class="desk-name">Writer’s desk</span>
-          <span class="desk-status">${isEditing ? 'Editing a published article' : 'New article'}</span>
+          <span class="desk-status${review ? ' desk-status-' + escapeHtml(review.stage) : ''}">${escapeHtml(statusText)}</span>
           <span class="desk-saved" id="desk-saved">${draft ? `Draft from ${relativeTime(draft.savedAt)} · <a id="desk-discard">Discard draft</a>` : ''}</span>
           <span class="desk-actions">
-            ${isEditing ? `<button class="btn-ghost desk-delete" onclick="Editor.deleteArticle('${a.id}')">Delete</button>` : ''}
-            <button class="btn-gold" onclick="Editor.saveArticle(${isEditing ? `'${a.id}'` : 'null'})">${isEditing ? 'Save changes' : 'Publish'}</button>
+            ${isEditing && editor && !review ? `<button class="btn-ghost desk-delete" onclick="Editor.deleteArticle('${existing.id}')">Delete</button>` : ''}
+            ${mode === 'resend' ? `<button class="btn-ghost" onclick="Editor.deskSubmit('fix')">Save</button>` : ''}
+            <button class="btn-gold" onclick="Editor.deskSubmit('${mode}')">${MODE_LABEL[mode]}</button>
           </span>
         </div>
+        ${mode === 'send' || mode === 'propose' ? `<div class="desk-flow">${Reviews.flowHTML(null)}<span>The story goes live after the Editors, the CAE and the Advisor approve it.</span></div>` : ''}
+        ${review ? `<div class="desk-flow">${Reviews.flowHTML(review.stage)}</div>` : ''}
+        ${lastNote && review.stage === 'returned' ? `
+          <div class="desk-note"><b>${escapeHtml(lastNote.by || 'A checker')}${lastNote.title ? ` (${escapeHtml(lastNote.title)})` : ''} asked for changes:</b>
+            <p>${escapeHtml(lastNote.note || '')}</p></div>` : ''}
         <div class="desk-main">
           <div class="desk-page">
             <div class="desk-kicker" id="desk-kicker"></div>
@@ -929,7 +1001,8 @@ const Editor = {
           </div>
 
           <aside class="desk-panel">
-            <h2>Article settings</h2>
+            <h2>Story settings</h2>
+            <div class="desk-group-label">Where it goes</div>
             <div class="field">
               <label>Section</label>
               <div class="desk-seg" id="desk-section">
@@ -944,6 +1017,7 @@ const Editor = {
               <label>Category (optional)</label>
               <select id="art-tab"></select>
             </div>
+            <div class="desk-group-label">Who wrote it</div>
             <div class="field">
               <label>Writers</label>
               <div class="desk-chips" id="desk-writers"></div>
@@ -955,33 +1029,13 @@ const Editor = {
               <input type="hidden" id="art-author" />
               <div class="field-hint">Tribunees’ names link to their profiles on the article.</div>
             </div>
+            <div class="desk-group-label">Cover photo</div>
             <div class="field">
-              <label>Cover photo</label>
-              <div class="afp-picker" id="art-afp">
-                <div class="afp-row">
-                  <label>Aspect</label>
-                  <div class="afp-pills">
-                    <button type="button" data-w="16" data-h="9">16:9</button>
-                    <button type="button" data-w="4" data-h="3">4:3</button>
-                    <button type="button" data-w="3" data-h="2">3:2</button>
-                    <button type="button" data-w="1" data-h="1">1:1</button>
-                    <button type="button" data-custom="1">Custom</button>
-                  </div>
-                  <div class="afp-custom-row" style="display:none">
-                    <input type="number" class="afp-w" min="0.1" step="any" value="16" />
-                    <span>:</span>
-                    <input type="number" class="afp-h" min="0.1" step="any" value="9" />
-                  </div>
-                </div>
-                <div class="afp-row afp-fit">
-                  <label>Fit</label>
-                  <div class="afp-pills">
-                    <button type="button" data-fit="crop">Crop</button>
-                    <button type="button" data-fit="letterbox">Letterbox</button>
-                  </div>
-                </div>
-                <div class="afp-hint">Pick these before uploading. Click the picture area on the page to upload.</div>
+              <label>Shape</label>
+              <div class="desk-seg desk-shapes" id="desk-shape">
+                ${DESK_SHAPES.map(x => `<button type="button" data-shape="${x.id}">${x.label}</button>`).join('')}
               </div>
+              <div class="field-hint">“As uploaded” keeps the photo’s own shape. You can switch any time; nothing is cut off the photo itself.</div>
             </div>
             <div class="field-row">
               <div class="field">
@@ -1000,18 +1054,19 @@ const Editor = {
                 </select>
               </div>
             </div>
+            <div class="desk-group-label">In print</div>
             <div class="field">
               <label>Also in print? Edition number</label>
               <input type="number" id="art-edition" value="${escapeHtml(String(a.edition || ''))}" placeholder="Leave empty for web-only" min="1" />
               <div class="field-hint">Adds “In print · Edition N” to the byline.</div>
             </div>
-            ${!isEditing ? `
+            ${!isEditing && !review ? `
               <div class="pdf-import-row">
                 <div class="pdf-icon">PDF</div>
                 <div class="pdf-text"><strong>Import from PDF</strong>: text goes into the page; images go at the bottom for you to place.</div>
                 <button id="pdf-import-btn">Choose PDF</button>
               </div>
-            ` : `
+            ` : mode !== 'save' ? '' : `
               <div class="field" style="background: var(--paper-deep); padding: 0.9rem 1rem; border-left: 3px solid var(--gold);">
                 <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
                   <input type="checkbox" id="art-log-correction" style="width: auto;" />
@@ -1088,8 +1143,9 @@ const Editor = {
     // Mount rich editor
     const mount = RichEditor.mount($('#art-body-editor'), {
       initial: a.body || '',
-      placeholder: 'Write your article here. Use the toolbar above to format text, add headings, lists, quotes, and images…',
-      allowImages: true
+      placeholder: 'Write your story here. Paste or drop pictures straight in; the toolbar adds headings, quotes, pictures and videos.',
+      allowImages: true,
+      allowVideo: true
     });
     articleState.bodyEditor = mount;
 
@@ -1119,47 +1175,78 @@ const Editor = {
     tabSelect.onchange = drawKicker;
     $('#art-visibility').onchange = drawKicker;
 
-    // Cover image: aspect + fit picker
-    const previewEl = $('#cover-preview');
-    const pickerEl = $('#art-afp');
-    wireAspectFitPicker(pickerEl, previewEl, articleState, 'coverAspect', 'coverFit');
+    // Cover photo: the whole photo is stored, and its shape on the page is
+    // only how it is framed (Ammar, Dec 2026: simpler, and switchable).
+    const previewEl = coverPreview;
+    const shapeBtns = $('#desk-shape').querySelectorAll('button');
+    const naturalAspect = (src) => new Promise((res) => {
+      const im = new Image();
+      im.onload = () => res(im.naturalWidth && im.naturalHeight ? im.naturalWidth / im.naturalHeight : 16/9);
+      im.onerror = () => res(articleState.coverAspect);
+      im.src = src;
+    });
+    const showShape = () => {
+      const cur = articleState.coverOriginal ? 'original'
+        : (DESK_SHAPES.find(x => x.ratio && Math.abs(x.ratio - articleState.coverAspect) < 0.01) || {}).id;
+      shapeBtns.forEach(b => b.classList.toggle('active', b.dataset.shape === cur));
+      const r = articleState.coverImage || !articleState.coverOriginal ? articleState.coverAspect : 16 / 9;
+      previewEl.style.aspectRatio = String(r);
+      previewEl.style.maxWidth = `min(100%, calc(75vh * ${r}))`;
+      previewEl.style.marginInline = 'auto';
+    };
+    const setShape = async (id) => {
+      const sh = DESK_SHAPES.find(x => x.id === id);
+      if (!sh) return;
+      articleState.coverOriginal = !sh.ratio;
+      if (sh.ratio) articleState.coverAspect = sh.ratio;
+      else if (articleState.coverImage) articleState.coverAspect = await naturalAspect(articleState.coverImage);
+      showShape();
+      schedule();
+    };
+    shapeBtns.forEach(b => { b.onclick = () => setShape(b.dataset.shape); });
+    showShape();
 
-    // Cover image: click preview to upload
-    previewEl.onclick = async (e) => {
-      if (e.target.id === 'cover-clear') return; // handled below
+    const setCover = async (dataUrl) => {
+      articleState.coverImage = dataUrl;
+      if (articleState.coverOriginal) articleState.coverAspect = await naturalAspect(dataUrl);
+      previewEl.innerHTML = `<img src="${safeUrl(dataUrl)}" alt="" /><button type="button" class="cover-clear" id="cover-clear" title="Remove the cover photo">×</button>`;
+      bindClear();
+      showShape();
+    };
+    const bindClear = () => {
+      const btn = $('#cover-clear');
+      if (btn) btn.onclick = (e2) => {
+        e2.stopPropagation();
+        articleState.coverImage = null;
+        previewEl.innerHTML = emptyCover;
+        showShape();
+      };
+    };
+    bindClear();
+    previewEl.onclick = (e) => {
+      if (e.target.id === 'cover-clear') return;
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = 'image/*';
       input.onchange = async (ev) => {
         const file = ev.target.files[0];
         if (!file) return;
-        try {
-          const cropped = await compressImageWithFit(
-            file, articleState.coverFit, articleState.coverAspect, 1600, 0.85
-          );
-          articleState.coverImage = cropped;
-          previewEl.innerHTML = `<img src="${safeUrl(cropped)}" alt="" /><button type="button" class="cover-clear" id="cover-clear">×</button>`;
-          // Re-bind clear button
-          $('#cover-clear').onclick = (e2) => {
-            e2.stopPropagation();
-            articleState.coverImage = null;
-            previewEl.innerHTML = emptyCover;
-          };
-        } catch (err) {
-          toast('Cover image upload failed: ' + err.message, 'error');
-        }
+        try { await setCover(await compressImage(file, 1600, 0.85)); }
+        catch (err) { toast('Cover photo upload failed: ' + err.message, 'error'); }
       };
       input.click();
     };
-    // Bind clear if image already there
-    const existingClear = $('#cover-clear');
-    if (existingClear) {
-      existingClear.onclick = (e2) => {
-        e2.stopPropagation();
-        articleState.coverImage = null;
-        previewEl.innerHTML = emptyCover;
-      };
-    }
+    // Dropping a picture on the cover area sets it too.
+    previewEl.addEventListener('dragover', (e) => { e.preventDefault(); previewEl.classList.add('drag'); });
+    previewEl.addEventListener('dragleave', () => previewEl.classList.remove('drag'));
+    previewEl.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      previewEl.classList.remove('drag');
+      const file = [...(e.dataTransfer?.files || [])].find(f => /^image\//.test(f.type));
+      if (!file) return;
+      try { await setCover(await compressImage(file, 1600, 0.85)); schedule(); }
+      catch (err) { toast('Cover photo upload failed: ' + err.message, 'error'); }
+    });
 
     // PDF import button
     const pdfBtn = $('#pdf-import-btn');
@@ -1221,7 +1308,7 @@ const Editor = {
       visibility: $('#art-visibility').value, lang: $('#art-lang').value,
       edition: $('#art-edition').value ? parseInt($('#art-edition').value, 10) : null,
       coverImage: articleState.coverImage, coverAspect: articleState.coverAspect,
-      coverFit: articleState.coverFit,
+      coverFit: 'crop', coverOriginal: !!articleState.coverOriginal,
       coverCaption: articleState.coverImage ? $('#art-cover-caption').value : ''
     });
     const original = JSON.stringify(collect());
@@ -1233,6 +1320,12 @@ const Editor = {
       if (!document.contains(deskEl)) return;
       const snap = JSON.stringify(collect());
       if (snap === lastSaved) return;
+      if (review) {
+        // No drafts for a story being checked: the button saves the fixes.
+        const label = $('#desk-saved');
+        if (label) label.textContent = snap === original ? '' : 'Not saved yet';
+        return;
+      }
       lastSaved = snap;
       const label = $('#desk-saved');
       if (snap === original && !draft) {
@@ -1268,6 +1361,9 @@ const Editor = {
     window.addEventListener('popstate', flush);
     document.addEventListener('click', onLink, true);
     articleState.isEditing = isEditing;
+    articleState.review = review;
+    articleState.existingId = isEditing ? existing.id : null;
+    articleState.collect = collect;
     articleState.flushDraft = flush;
     articleState.isDirty = () => JSON.stringify(collect()) !== original || !!draft;
     articleState.discardDraft = () => Store.remove('drafts', draftId);
@@ -1288,51 +1384,65 @@ const Editor = {
     };
   },
 
-  async saveArticle(id) {
-    // Only Tribunees publish. (Later: writers' stories wait for an Editor.)
-    if (!(await Auth.isTribunee())) { toast('Only Tribunees can publish articles', 'error'); return; }
+  /* The desk's buttons (Dec 2026). New stories and a writer's changes are
+     sent in to be checked; Editors save changes to a published story
+     directly (corrections); whoever holds a story being checked saves
+     their fixes on it. See Reviews below. */
+  async deskSubmit(mode) {
     const state = Editor._articleState || {};
-    const item = id ? (await Store.get('articles', id)) || {} : {};
-    item.title = $('#art-title').value.trim();
-    item.deck = $('#art-deck').value.trim();
-    item.body = state.bodyEditor ? state.bodyEditor.getHTML() : '';
-    item.author = $('#art-author').value.trim();
-    item.authorEmail = item.authorEmail || Auth.current().email;
-    item.section = $('#art-section').value;
-    item.tab = $('#art-tab').value;
-    item.subtab = '';
-    item.visibility = item.section === 'external' ? $('#art-visibility').value : 'fiwa';
-    item.lang = $('#art-lang').value;
-    item.coverImage = state.coverImage || null;
-    item.coverAspect = parseAspect(state.coverAspect, 16/9);
-    item.coverFit = state.coverFit === 'letterbox' ? 'letterbox' : 'crop';
-    item.coverCaption = item.coverImage ? $('#art-cover-caption').value.trim() : '';
-    const ed = $('#art-edition').value;
-    item.edition = ed ? parseInt(ed, 10) : null;
-
-    if (!item.title) { toast('Title is required', 'error'); return; }
-    if (!item.section) { toast('Choose Internal or External News', 'error'); return; }
-
-    if (id) item.id = id;
-    const saved = await Store.save('articles', item);
-
-    // Optionally log a correction
-    const logCb = $('#art-log-correction');
-    if (id && logCb && logCb.checked) {
-      const note = $('#art-correction-note').value.trim();
-      await Store.save('corrections', {
-        articleId: id,
-        articleTitle: item.title,
-        edition: item.edition,
-        note: note || 'Edited',
-        editor: Auth.current().name
-      });
+    if (!state.collect) return;
+    const f = state.collect();
+    const fields = {
+      title: f.title.trim(), deck: f.deck.trim(), body: f.body, author: f.author.trim(),
+      section: f.section, tab: f.tab, subtab: '',
+      visibility: f.section === 'external' ? f.visibility : 'fiwa',
+      lang: f.lang, edition: f.edition,
+      coverImage: f.coverImage || null,
+      coverAspect: parseAspect(f.coverAspect, 16/9), coverFit: 'crop', coverOriginal: !!f.coverOriginal,
+      coverCaption: f.coverImage ? f.coverCaption.trim() : ''
+    };
+    if (!fields.title) { toast('Add a headline first', 'error'); return; }
+    if (!fields.section) { toast('Choose Internal or External News', 'error'); return; }
+    const btns = $$('.desk-actions button');
+    btns.forEach(b => { b.disabled = true; });
+    try {
+      if (mode === 'save') {
+        // An Editor fixing a published story.
+        const id = state.existingId;
+        const item = { ...((await Store.get('articles', id)) || {}), ...fields, id };
+        await Store.save('articles', item);
+        const logCb = $('#art-log-correction');
+        if (logCb && logCb.checked) {
+          await Store.save('corrections', {
+            articleId: id, articleTitle: fields.title, edition: fields.edition,
+            note: $('#art-correction-note').value.trim() || 'Edited',
+            editor: Auth.current().name
+          });
+        }
+        state.discardDraft?.();
+        Editor._teardownDesk();
+        Router.go(`article/${id}`);
+        toast('Story updated', 'success');
+        return;
+      }
+      if (mode === 'send' || mode === 'propose') {
+        const r = await Reviews.send(fields, state.existingId);
+        state.discardDraft?.();
+        Editor._teardownDesk();
+        Router.go(`review/${r.id}`);
+        toast('Sent to the Editors to check', 'success');
+        return;
+      }
+      // A story being checked: fixes, or the writer sending it in again.
+      const r = await Reviews.act(state.review.id, mode === 'resend' ? 'send' : 'edit', { fields });
+      Editor._teardownDesk();
+      Router.go(`review/${r.id}`);
+      toast(mode === 'resend' ? 'Sent to the Editors again' : 'Fixes saved', 'success');
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      btns.forEach(b => { b.disabled = false; });
     }
-
-    state.discardDraft?.();
-    Editor._teardownDesk();
-    Router.go(`article/${saved.id}`);
-    toast(id ? 'Article updated' : 'Article published', 'success');
   },
 
   async deleteArticle(id) {
@@ -1731,6 +1841,17 @@ const Editor = {
   },
 
   /* Tribunee ─────────────────────────── */
+  // The signed-in Tribunee's own profile (their name in the top band).
+  async openMyProfile() {
+    const me = (Auth.current().email || '').toLowerCase();
+    const mine = (await Store.list('tribunees')).find(t => (t.email || '').toLowerCase() === me);
+    if (!mine) {
+      toast('Your profile isn\'t linked to your account yet. Ask an admin to link it.', 'error');
+      return;
+    }
+    Router.go('tribunee/' + mine.id);
+  },
+
   async editTribuneeById(id) {
     const t = await Store.get('tribunees', id);
     if (!t) return;
@@ -1938,7 +2059,14 @@ const Editor = {
 
     if (!t.name) { toast('Name is required', 'error'); return; }
     if (id) t.id = id;
-    const saved = await Store.save('tribunees', t);
+    let saved;
+    try {
+      saved = await Store.save('tribunees', t);
+    } catch (err) {
+      // Used to fail silently: the window just stayed open (Dec 2026).
+      toast('Your profile wasn\'t saved: ' + err.message, 'error');
+      return;
+    }
 
     $('#modal-shell').classList.remove('fullscreen');
     Modal.close();
@@ -2186,6 +2314,17 @@ const NEWS_SECTIONS = [
   { id: 'internal', label: 'Internal News', hint: 'What happens inside FIWA' },
   { id: 'external', label: 'External News', hint: 'Everything outside FIWA' }
 ];
+// Cover photo shapes on the Writer's desk (Dec 2026). "As uploaded" keeps
+// the photo's own shape; the others frame it (the photo itself is kept whole).
+const DESK_SHAPES = [
+  { id: 'original', label: 'As uploaded', ratio: null },
+  { id: 'wide',     label: '16:9', ratio: 16 / 9 },
+  { id: 'classic',  label: '4:3',  ratio: 4 / 3 },
+  { id: 'square',   label: '1:1',  ratio: 1 }
+];
+// A cover's frame: its shape, and never taller than most of the screen
+// (an upright photo kept "as uploaded" is narrower instead).
+const coverFrame = (r) => `aspect-ratio: ${r}; max-width: min(100%, calc(75vh * ${r})); margin-left: auto; margin-right: auto;`;
 const sectionLabel = (id) => NEWS_SECTIONS.find(x => x.id === id)?.label || '';
 
 /* Who can read a story (Ammar, Nov 2026, after the Mudir's concern about
@@ -2577,10 +2716,10 @@ async function importFromPDF(file) {
    links, iframes) is removed first. Parsing happens in a separate inert
    document, so nothing in it runs or loads while it is being read. */
 const RICH_TAGS = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'SPAN', 'DIV',
-  'H2', 'H3', 'H4', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'A', 'IMG', 'FONT', 'SUB', 'SUP', 'FIGURE', 'FIGCAPTION', 'HR']);
+  'H2', 'H3', 'H4', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'A', 'IMG', 'FONT', 'SUB', 'SUP', 'FIGURE', 'FIGCAPTION', 'HR', 'VIDEO']);
 const RICH_DROP = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'BUTTON', 'TEXTAREA',
-  'SELECT', 'LINK', 'META', 'BASE', 'SVG', 'MATH', 'TEMPLATE', 'NOSCRIPT', 'FRAME', 'FRAMESET', 'AUDIO', 'VIDEO']);
-const RICH_ATTRS = new Set(['style', 'class', 'href', 'src', 'alt', 'title', 'target', 'rel', 'data-style', 'color', 'face', 'size', 'width', 'height']);
+  'SELECT', 'LINK', 'META', 'BASE', 'SVG', 'MATH', 'TEMPLATE', 'NOSCRIPT', 'FRAME', 'FRAMESET', 'AUDIO', 'SOURCE', 'TRACK']);
+const RICH_ATTRS = new Set(['style', 'class', 'href', 'src', 'alt', 'title', 'target', 'rel', 'data-style', 'color', 'face', 'size', 'width', 'height', 'controls', 'preload', 'playsinline']);
 function inertBody(html) {
   return new DOMParser().parseFromString(String(html || ''), 'text/html').body;
 }
@@ -2603,6 +2742,13 @@ function mediaOrigin() {
 }
 function richImageOk(v) {
   if (/^data:image\/(png|jpe?g|gif|webp);/.test(v) || /^\/(?![\/\\])/.test(v)) return true;
+  const origin = mediaOrigin();
+  return !!origin && v.startsWith(origin.toLowerCase() + '/storage/v1/object/public/media/');
+}
+/* Videos in stories (Dec 2026) are uploaded files in our own storage,
+   never links to other sites. The demo keeps small ones inline. */
+function richVideoOk(v) {
+  if (!Store.remote && /^data:video\/(mp4|webm|quicktime);/.test(v)) return true;
   const origin = mediaOrigin();
   return !!origin && v.startsWith(origin.toLowerCase() + '/storage/v1/object/public/media/');
 }
@@ -2629,7 +2775,8 @@ function cleanRichHTML(html) {
         const v = value.trim().toLowerCase();
         const ok = RICH_ATTRS.has(name)
           && !(name === 'href' && !/^(https?:|mailto:|\/(?![\/\\])|#)/.test(v))
-          && !(name === 'src' && !richImageOk(v));
+          && !(name === 'src' && !(el.tagName === 'VIDEO' ? richVideoOk(v) : richImageOk(v)))
+          && !(name !== 'src' && el.tagName !== 'VIDEO' && ['controls', 'preload', 'playsinline'].includes(name));
         if (!ok) el.removeAttribute(name);
       }
       if (el.hasAttribute('style')) cleanStyle(el);
@@ -2638,6 +2785,14 @@ function cleanRichHTML(html) {
         if (cls.length) el.setAttribute('class', cls.join(' ')); else el.removeAttribute('class');
       }
       if (el.tagName === 'IMG' && !el.hasAttribute('src')) { el.remove(); continue; }
+      if (el.tagName === 'VIDEO') {
+        if (!el.hasAttribute('src')) { el.remove(); continue; }
+        // Always with controls, never playing by itself.
+        el.textContent = '';
+        el.setAttribute('controls', '');
+        el.setAttribute('preload', 'metadata');
+        el.setAttribute('playsinline', '');
+      }
       if (el.tagName === 'A') {
         const href = (el.getAttribute('href') || '').trim();
         const outside = /^https?:/i.test(href) && (() => { try { return new URL(href).origin !== location.origin; } catch { return true; } })();
@@ -2682,7 +2837,7 @@ const RichEditor = {
 
   // Mount editor into target element. Returns { editor, getHTML, destroy }
   mount(target, opts = {}) {
-    const { initial = '', placeholder = 'Start writing…', allowImages = true } = opts;
+    const { initial = '', placeholder = 'Start writing…', allowImages = true, allowVideo = false } = opts;
 
     target.innerHTML = `
       <div class="rte-shell">
@@ -2693,7 +2848,7 @@ const RichEditor = {
     const editor  = target.querySelector('.rte-editor');
     const toolbar = target.querySelector('.rte-toolbar');
 
-    toolbar.innerHTML = this._toolbarHTML(allowImages);
+    toolbar.innerHTML = this._toolbarHTML(allowImages, allowVideo);
 
     if (initial && initial.trim()) {
       // Inject as HTML if it has tags, else as plain-text-with-paragraph-breaks
@@ -2879,6 +3034,7 @@ const RichEditor = {
         editor.focus();
         _restoreSelection();
         if (act === 'image') { if (allowImages) this._insertImage(editor); return; }
+        if (act === 'video') { if (allowVideo) this._insertVideo(editor); return; }
         if (act === 'indent' || act === 'outdent') return this._indent(editor, act === 'indent' ? 1 : -1);
         if (act === 'clear') {
           document.execCommand('removeFormat', false, null);
@@ -3072,6 +3228,46 @@ const RichEditor = {
     };
     document.addEventListener('click', _onDocClick);
 
+    // Pictures pasted or dropped in (Ammar, Dec 2026): a copied picture or
+    // screenshot goes in at the cursor and is uploaded with the story. A
+    // dropped video is uploaded like one picked with the video button.
+    const takeFiles = (files, e) => {
+      const imgs = [...files].filter(f => /^image\//.test(f.type));
+      const vids = [...files].filter(f => /^video\//.test(f.type));
+      if (!(imgs.length && allowImages) && !(vids.length && allowVideo)) return false;
+      e.preventDefault();
+      (async () => {
+        for (const f of allowImages ? imgs : []) {
+          try {
+            const dataUrl = await compressImage(f, 1200, 0.82);
+            editor.focus();
+            document.execCommand('insertHTML', false, `<img class="rte-image" src="${dataUrl}" alt="" />`);
+          } catch (err) { toast('That picture couldn’t be added: ' + err.message, 'error'); }
+        }
+        for (const f of allowVideo ? vids : []) await this._uploadVideo(editor, f);
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+      })();
+      return true;
+    };
+    editor.addEventListener('paste', (e) => {
+      const cd = e.clipboardData;
+      if (!cd) return;
+      if (cd.files && cd.files.length && takeFiles(cd.files, e)) return;
+      // A picture copied from another website arrives as a link we can't
+      // use (it would load from that site): say so instead of dropping it.
+      const html = cd.getData('text/html');
+      if (allowImages && /<img[^>]+src=["']?https?:/i.test(html) && !/<img[^>]+src=["']?data:/i.test(html)) {
+        setTimeout(() => toast('Pictures copied from other websites aren’t pasted. Save the picture, then paste or upload the file.', 'info'), 0);
+      }
+    });
+    editor.addEventListener('drop', (e) => {
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        const pos = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
+        if (pos) { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(pos); }
+        takeFiles(e.dataTransfer.files, e);
+      }
+    });
+
     // Ensure images get the rte-image class even after paste
     editor.addEventListener('input', () => {
       editor.querySelectorAll('img:not(.rte-image)').forEach(img => img.classList.add('rte-image'));
@@ -3106,6 +3302,7 @@ const RichEditor = {
     textcolor: 'M5.49 17h2.42l1.27-3.58h5.65L16.09 17h2.42L13.25 3h-2.5L5.49 17zm4.42-5.61l2.03-5.79h.12l2.03 5.79H9.91z',
     highlight: 'M13.06 3.19l3.75 3.75L7.75 16H4v-3.75l9.06-9.06zm4.82 2.68-3.75-3.75 1.83-1.83c.39-.39 1.02-.39 1.41 0l2.34 2.34c.39.39.39 1.02 0 1.41l-1.83 1.83z',
     link: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
+    video: 'M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z',
     image: 'M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z',
     left: 'M15 15H3v2h12v-2zm0-8H3v2h12V7zM3 13h18v-2H3v2zm0 8h18v-2H3v2zM3 3v2h18V3H3z',
     center: 'M7 15v2h10v-2H7zm-4 6h18v-2H3v2zm0-8h18v-2H3v2zm4-6v2h10V7H7zM3 3v2h18V3H3z',
@@ -3120,7 +3317,7 @@ const RichEditor = {
     caret: 'M7 10l5 5 5-5z',
   },
 
-  _toolbarHTML(allowImages) {
+  _toolbarHTML(allowImages, allowVideo) {
     const ic = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${RichEditor.ICONS[name]}"/></svg>`;
     const btn = (attr, name, title) => `<button type="button" class="rte-btn" ${attr} title="${title}">${ic(name)}</button>`;
     const sep = '<span class="rte-sep"></span>';
@@ -3172,7 +3369,8 @@ const RichEditor = {
           </div>
         </div>
       </span>
-      ${allowImages ? btn('data-act="image"', 'image', 'Insert image') : ''}
+      ${allowImages ? btn('data-act="image"', 'image', 'Insert picture (or paste one)') : ''}
+      ${allowVideo ? btn('data-act="video"', 'video', 'Insert video (up to 50 MB)') : ''}
       ${sep}
       ${btn('data-cmd="justifyLeft"', 'left', 'Left align')}
       ${btn('data-cmd="justifyCenter"', 'center', 'Center align')}
@@ -3277,6 +3475,38 @@ const RichEditor = {
       }
     };
     input.click();
+  },
+
+  // Videos (Dec 2026): uploaded straight away to the site's own storage,
+  // up to 50 MB; the story keeps the link.
+  VIDEO_MAX: 50 * 1024 * 1024,
+  _insertVideo(editor) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'video/mp4,video/webm,video/quicktime';
+    input.onchange = async (e) => {
+      const file = e.target.files[0];
+      if (file) await this._uploadVideo(editor, file);
+    };
+    input.click();
+  },
+  async _uploadVideo(editor, file) {
+    if (!/^video\/(mp4|webm|quicktime)$/.test(file.type)) { toast('Use an MP4, WebM or MOV video', 'error'); return; }
+    if (file.size > this.VIDEO_MAX) { toast(`That video is ${Math.round(file.size / 1048576)} MB. Videos can be up to 50 MB; trim it or lower its quality first.`, 'error'); return; }
+    const sel = window.getSelection();
+    const at = sel && sel.rangeCount && editor.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+    toast('Uploading the video…', 'info');
+    try {
+      const url = await Store.uploadFile('articles', file);
+      editor.focus();
+      if (at) { sel.removeAllRanges(); sel.addRange(at); }
+      document.execCommand('insertHTML', false,
+        `<p><video class="rte-video" src="${escapeHtml(url)}" controls preload="metadata" playsinline></video></p><p><br></p>`);
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      toast('Video added', 'success');
+    } catch (err) {
+      toast('The video couldn’t be uploaded: ' + err.message, 'error');
+    }
   },
 
   /* Text styles. Choosing one sets the block's size and spacing (CSS) and
@@ -4083,7 +4313,7 @@ Pages.article = {
           </div>
         </div>
         ${a.coverImage ? `<figure class="article-cover-fig">
-          <div class="article-cover" style="aspect-ratio: ${coverAspect};">
+          <div class="article-cover" style="${coverFrame(coverAspect)}">
             <img src="${safeUrl(a.coverImage)}" alt="" />
           </div>
           ${a.coverCaption ? `<figcaption>${escapeHtml(a.coverCaption)}</figcaption>` : ''}
@@ -4132,22 +4362,274 @@ Pages.article = {
   }
 };
 
-/* ── WRITER'S DESK (/write, /write/:id) ──────────────────────────────── */
+/* ── WRITER'S DESK (/write, /write/:id, /write/rev-…) ─────────────────── */
 Pages.write = {
   async render(params) {
     const root = $('#write-content');
     Editor._teardownDesk();
+    const id = params && params.id;
+    // A story being checked opens on the desk for whoever holds it now:
+    // the writer when it was sent back, else that stage's checker (the CAE
+    // and the Advisor are supervisors, not Tribunees).
+    if (id && id.startsWith('rev-')) {
+      const r = await Store.get('reviews', id);
+      if (!r) { root.innerHTML = `<div class="empty-state">${Icons.empty}<h3>Story not found</h3><p>It may have been taken back by its writer.</p></div>`; return; }
+      if (!(await Reviews.holds(r))) {
+        root.innerHTML = `<div class="empty-state">${Icons.empty}<h3>This story isn’t with you right now</h3><p>${escapeHtml(Reviews.whereText(r))}</p></div>`;
+        return;
+      }
+      await Editor.mountDesk(root, null, r);
+      return;
+    }
     if (!(await Auth.isTribunee())) {
       root.innerHTML = `<div class="empty-state">${Icons.empty}<h3>The Writer’s desk is for Tribunees</h3><p>Sign in with your FIWA email to write for the Tribune.</p></div>`;
       return;
     }
-    const id = params && params.id;
     const a = id ? await Store.get('articles', id) : null;
     if (id && !a) {
       root.innerHTML = `<div class="empty-state">${Icons.empty}<h3>Article not found</h3><p>It may have been removed.</p></div>`;
       return;
     }
     await Editor.mountDesk(root, a);
+  }
+};
+
+/* ── THE THREE CHECKS (Ammar, Dec 2026) ───────────────────────────────
+   A story is sent in from the Writer's desk, then the Editors, the CAE
+   and the Advisor each approve it or send it back with a note. Whoever
+   holds it can fix the text. The Advisor's approval puts it on the site.
+   On Supabase the database does every step (fitr_save 'reviews'); the
+   demo does the same steps here. */
+const REVIEW_STAGES = [
+  { id: 'editors', label: 'Editors', who: 'the Editors' },
+  { id: 'cae',     label: 'CAE',     who: 'the CAE' },
+  { id: 'advisor', label: 'Advisor', who: 'the Advisor' }
+];
+const Reviews = {
+  stageLabel(id) {
+    if (id === 'returned') return 'Sent back';
+    if (id === 'published') return 'Live';
+    return REVIEW_STAGES.find(x => x.id === id)?.label || '';
+  },
+  whereText(r) {
+    if (r.stage === 'published') return 'It’s on the site now.';
+    if (r.stage === 'returned') return `It was sent back to ${r.writer || 'its writer'} to fix.`;
+    return `It’s with ${REVIEW_STAGES.find(x => x.id === r.stage)?.who || 'a checker'}.`;
+  },
+  // The three steps as a small strip: done, current, to come.
+  flowHTML(stage) {
+    const at = REVIEW_STAGES.findIndex(x => x.id === stage);
+    const done = stage === 'published' ? 3 : at;
+    return `<ol class="rv-flow">${REVIEW_STAGES.map((x, i) => `
+      <li class="${i < done ? 'done' : i === at ? 'now' : ''}${stage === 'returned' ? ' back' : ''}">${x.label}</li>`).join('')}
+      <li class="${stage === 'published' ? 'done' : ''}">Live</li></ol>`;
+  },
+  isWriter(r) { return (r.writerEmail || '').toLowerCase() === (Auth.current().email || '').toLowerCase(); },
+  async holds(r) {
+    if (r.stage === 'returned') return this.isWriter(r);
+    if (r.stage === 'published') return false;
+    return Auth.canReview(r.stage);
+  },
+  // Stories waiting on the signed-in person: theirs to check, or theirs to fix.
+  async waiting() {
+    if (!(await Auth.isNewsroom())) return [];
+    const out = [];
+    for (const r of await Store.list('reviews')) {
+      if (r.stage === 'published') continue;
+      if (r.stage === 'returned' ? this.isWriter(r)
+          : (await Auth.canReview(r.stage)) && !(r.stage === 'editors' && this.isWriter(r))) out.push(r);
+    }
+    return out;
+  },
+  async _name() {
+    const u = Auth.current();
+    return u.name || (u.email || '').split('@')[0];
+  },
+
+  async send(fields, articleId = null) {
+    if (Store.remote) return Store.save('reviews', { fields, articleId });
+    const by = await this._name();
+    return Store.save('reviews', {
+      fields, articleId, stage: 'editors', writer: by, writerEmail: Auth.current().email,
+      log: [{ act: 'sent', by, at: Date.now() }]
+    });
+  },
+
+  async act(id, act, extra = {}) {
+    if (Store.remote) return Store.save('reviews', { id, act, ...extra });
+    // The demo: the same steps the database takes.
+    const r = await Store.get('reviews', id);
+    if (!r) throw new Error('That story is no longer here');
+    if (r.stage === 'published') throw new Error('This story is already on the site');
+    const by = await this._name();
+    const title = await Auth.title();
+    const fields = extra.fields || r.fields;
+    if (act === 'edit') {
+      if (!(await this.holds(r))) throw new Error('You can’t change this story now');
+      r.fields = fields;
+    } else if (act === 'send') {
+      if (!(r.stage === 'returned' && this.isWriter(r))) throw new Error('You can’t send this story in now');
+      Object.assign(r, { fields, stage: 'editors' });
+      r.log = [...(r.log || []), { act: 'sent', by, at: Date.now() }];
+    } else if (act === 'approve' || act === 'return') {
+      if (!(await Auth.canReview(r.stage))) throw new Error('This check isn’t yours');
+      const note = (extra.note || '').trim();
+      if (act === 'return' && !note) throw new Error('Say what needs fixing');
+      if (act === 'approve' && r.stage === 'editors' && this.isWriter(r)) throw new Error('Another Editor checks your own story');
+      const from = r.stage;
+      const next = act === 'return' ? 'returned' : { editors: 'cae', cae: 'advisor', advisor: 'published' }[from];
+      r.fields = fields;
+      r.stage = next;
+      r.log = [...(r.log || []), { act: act === 'return' ? 'returned' : 'approved', stage: from, by, ...(title ? { title } : {}), ...(note ? { note } : {}), at: Date.now() }];
+      if (next === 'published') {
+        const f = { ...fields };
+        if (f.section !== 'external') f.visibility = 'fiwa';
+        const old = r.articleId ? await Store.get('articles', r.articleId) : null;
+        const saved = await Store.save('articles', old ? { ...old, ...f, id: old.id } : { ...f, authorEmail: r.writerEmail });
+        r.articleId = saved.id;
+        r.publishedAt = Date.now();
+      }
+    } else {
+      throw new Error('Approve, send back or fix?');
+    }
+    return Store.save('reviews', r);
+  },
+
+  async withdraw(id) {
+    if (!confirm('Take this story back? It leaves the checks, and nothing goes on the site.')) return;
+    try {
+      await Store.remove('reviews', id);
+      toast('Story taken back');
+      Router.go('review');
+    } catch (err) { toast(err.message, 'error'); }
+  },
+
+  async approve(id) {
+    try {
+      const r = await this.act(id, 'approve');
+      toast(r.stage === 'published' ? 'Approved: the story is on the site' : `Approved: on to ${REVIEW_STAGES.find(x => x.id === r.stage)?.who}`, 'success');
+      if (r.stage === 'published') Router.go('article/' + r.articleId);
+      else Pages.review.render(Router.params);
+      renderUserArea();
+    } catch (err) { toast(err.message, 'error'); }
+  },
+
+  sendBack(id) {
+    Modal.open({
+      title: 'Send it back to the writer',
+      body: `
+        <div class="field">
+          <label for="rv-note">What needs fixing?</label>
+          <textarea id="rv-note" rows="5" maxlength="2000" placeholder="Be specific: which paragraph, which fact, what to change."></textarea>
+          <div class="field-hint">The writer sees this note with your name. After they fix it, the story starts again with the Editors.</div>
+        </div>`,
+      foot: `<button class="btn-ghost" onclick="Modal.close()">Cancel</button><button class="btn-navy" id="rv-send-back">Send back</button>`
+    });
+    $('#rv-send-back').onclick = async () => {
+      const note = $('#rv-note').value.trim();
+      if (!note) { toast('Say what needs fixing', 'error'); return; }
+      try {
+        await this.act(id, 'return', { note });
+        Modal.close();
+        toast('Sent back to the writer', 'success');
+        Pages.review.render(Router.params);
+        renderUserArea();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+  }
+};
+
+/* ── CHECKS PAGE (/review, /review/:id) ────────────────────────────────
+   The team and the supervisors see every story being checked; each story
+   opens as the reader will see it, with the actions for whoever holds it. */
+Pages.review = {
+  async render(params) {
+    const root = $('#review-content');
+    if (!root) return;
+    if (!(await Auth.isNewsroom())) {
+      root.innerHTML = `<div class="empty-state">${Icons.empty}<h3>Checks are for the team</h3><p>Tribunees and the Tribune’s supervisors see stories here before they go live.</p></div>`;
+      return;
+    }
+    const id = params && params.id;
+    if (id) return this.renderOne(root, id);
+    const all = (await Store.list('reviews')).sort((x, y) => (y.updatedAt || 0) - (x.updatedAt || 0));
+    const mineToDo = new Set((await Reviews.waiting()).map(r => r.id));
+    const open = all.filter(r => r.stage !== 'published');
+    const live = all.filter(r => r.stage === 'published').slice(0, 10);
+    const row = (r) => `
+      <a class="rv-row${mineToDo.has(r.id) ? ' rv-yours' : ''}" onclick="Router.go('review/${r.id}')">
+        <span class="rv-row-main">
+          <span class="rv-row-title">${escapeHtml(r.fields?.title || 'Untitled')}</span>
+          <span class="rv-row-meta">${escapeHtml(r.writer || '')} · ${r.articleId && r.stage !== 'published' ? 'changes to a live story · ' : ''}${relativeTime(r.updatedAt)}</span>
+        </span>
+        ${mineToDo.has(r.id) ? `<span class="rv-badge yours">${r.stage === 'returned' ? 'Yours to fix' : 'Yours to check'}</span>` : ''}
+        <span class="rv-badge stage-${escapeHtml(r.stage)}">${escapeHtml(Reviews.stageLabel(r.stage))}</span>
+      </a>`;
+    root.innerHTML = `
+      <div class="rv-page">
+        <header class="rv-head">
+          <h1>Checks</h1>
+          <p>Every story goes live after the Editors, the CAE and the Advisor approve it. Anyone holding a story can fix it; sending it back starts it again with the Editors.</p>
+          ${await Auth.isTribunee() ? `<button class="btn-gold" onclick="Router.go('write')">Write a story</button>` : ''}
+        </header>
+        ${REVIEW_STAGES.concat([{ id: 'returned', label: 'Sent back to the writer' }]).map(st => {
+          const list = open.filter(r => r.stage === st.id);
+          return `<section class="rv-group"><h2>${st.id === 'returned' ? st.label : `With the ${st.label}`} <span>${list.length}</span></h2>
+            ${list.length ? list.map(row).join('') : '<p class="rv-empty">Nothing here.</p>'}</section>`;
+        }).join('')}
+        ${live.length ? `<section class="rv-group rv-done"><h2>Recently approved</h2>${live.map(row).join('')}</section>` : ''}
+      </div>`;
+  },
+
+  async renderOne(root, id) {
+    const r = await Store.get('reviews', id);
+    if (!r) {
+      root.innerHTML = `<div class="empty-state">${Icons.empty}<h3>Story not found</h3><p>It may have been taken back by its writer.</p><p><a onclick="Router.go('review')">← All checks</a></p></div>`;
+      return;
+    }
+    const f = r.fields || {};
+    setTitle(f.title || 'Checks');
+    const holds = await Reviews.holds(r);
+    const canCheck = holds && r.stage !== 'returned';
+    const ownAtEditors = r.stage === 'editors' && Reviews.isWriter(r);
+    const verb = { sent: 'sent it in', approved: 'approved', returned: 'sent it back' };
+    const tabs = await Store.list('newsTabs');
+    const kicker = articleKicker({ ...f, tabLabel: tabs.find(t => t.id === f.tab)?.label || '' });
+    root.innerHTML = `
+      <div class="rv-page rv-one">
+        <a class="tp-back" onclick="Router.go('review')">← All checks</a>
+        <div class="rv-bar">
+          ${Reviews.flowHTML(r.stage)}
+          <span class="rv-where">${escapeHtml(Reviews.whereText(r))}${r.articleId && r.stage !== 'published' ? ' These are changes to a story already on the site.' : ''}</span>
+          <span class="rv-actions">
+            ${Reviews.isWriter(r) && r.stage !== 'published' ? `<button class="btn-ghost" onclick="Reviews.withdraw('${r.id}')">Take back</button>` : ''}
+            ${holds ? `<button class="btn-ghost" onclick="Router.go('write/${r.id}')">${r.stage === 'returned' ? 'Fix it' : 'Fix the text'}</button>` : ''}
+            ${canCheck ? `<button class="btn-ghost" onclick="Reviews.sendBack('${r.id}')">Send back</button>` : ''}
+            ${canCheck && !ownAtEditors ? `<button class="btn-gold" onclick="Reviews.approve('${r.id}')">${r.stage === 'advisor' ? 'Approve and publish' : 'Approve'}</button>` : ''}
+            ${r.stage === 'published' && r.articleId ? `<button class="btn-gold" onclick="Router.go('article/${r.articleId}')">Open the live story</button>` : ''}
+          </span>
+        </div>
+        ${ownAtEditors && canCheck ? `<p class="rv-own">This is your story, so another Editor approves it.</p>` : ''}
+        <div class="rv-layout">
+          <article class="rv-story">
+            <div class="ar-kicker">${escapeHtml(kicker)}</div>
+            <h1 class="ar-title">${escapeHtml(f.title || 'Untitled')}</h1>
+            ${f.deck ? `<p class="ar-deck">${escapeHtml(f.deck)}</p>` : ''}
+            <div class="rv-byline">By ${escapeHtml(f.author || r.writer || '')}${f.edition ? ` · In print, Edition ${escapeHtml(String(f.edition))}` : ''}</div>
+            ${f.coverImage ? `<figure class="article-cover-fig"><div class="article-cover" style="${coverFrame(parseAspect(f.coverAspect, 16/9))}"><img src="${safeUrl(f.coverImage)}" alt="" /></div>${f.coverCaption ? `<figcaption>${escapeHtml(f.coverCaption)}</figcaption>` : ''}</figure>` : ''}
+            <div class="article-body">${renderArticleBody(f.body || '')}</div>
+          </article>
+          <aside class="rv-log">
+            <h2>History</h2>
+            <ol>${(r.log || []).slice().reverse().map(l => `
+              <li class="rv-log-${escapeHtml(l.act || '')}">
+                <b>${escapeHtml(l.by || '')}</b>${l.title ? ` <span class="rv-title">${escapeHtml(l.title)}</span>` : ''} ${verb[l.act] || ''}${l.stage ? ` (${escapeHtml(Reviews.stageLabel(l.stage))})` : ''}
+                <time>${relativeTime(l.at)}</time>
+                ${l.note ? `<p>${escapeHtml(l.note)}</p>` : ''}
+              </li>`).join('')}</ol>
+          </aside>
+        </div>
+      </div>`;
   }
 };
 
@@ -4198,7 +4680,11 @@ Pages.tribunee = {
       return;
     }
     const isEditing = Editor.active;
-    const canEdit   = isEditing && (await Auth.canEditTribunee(t));
+    // A Tribunee can always edit their own profile (bio reports, Dec 2026:
+    // the button used to hide until editing mode was on); admins edit
+    // anyone's in editing mode.
+    const ownProfile = !!t.email && t.email.toLowerCase() === (Auth.current().email || '').toLowerCase();
+    const canEdit   = (isEditing || ownProfile) && (await Auth.canEditTribunee(t));
 
     // Credits: site articles from bylines; print numbers typed in by admins.
     const articles = await Credits.articlesBy(t);
@@ -5597,7 +6083,7 @@ const groupByDivision = (people) => {
    any role text customised by the tribunees themselves are preserved.
    ===================================================================== */
 
-const SCHEMA_VERSION = 22;
+const SCHEMA_VERSION = 23;
 
 /* ─── THE ROSTER — EDIT THIS LIST as tribunees join or leave ───────────
    One list for both the first-time seed and the migrations.
@@ -5684,7 +6170,7 @@ const rosterTribunee = (p) => {
 };
 const rosterAllowlist = () => [
   ...ROSTER.filter(p => p.login).map(p => ({ email: demoEmail(p), admin: p.admin })),
-  ...SUPERVISORS.map(p => ({ email: demoEmail(p), supervisor: true, title: p.title, name: p.name }))
+  ...SUPERVISORS.map(p => ({ email: demoEmail(p), supervisor: true, title: p.title, name: p.name, ...(p.review ? { review: p.review } : {}) }))
 ];
 
 /* The first change-log entries (What's new), Nov 2026. The same entries
@@ -5796,6 +6282,41 @@ const CHANGELOG_SEED = [
   "body": "Pictures in stories, posts and bios now have to be uploaded to the site; pictures linked from other websites don’t show (they could track readers). Text styles still work, but a story can no longer place anything over the rest of the page."
  },
  {
+  "id": "chg-2026-12-08-checks",
+  "date": "2026-12-08",
+  "audience": "tribunees",
+  "title": "Three checks before a story goes live",
+  "body": "Stories are now sent for checking instead of published straight away. The Editors, then the CAE, then the Advisor each approve your story or send it back with a note. Whoever has it can fix the text, and if it comes back to you, fix it and send it in again. Find everything under Checks in the top bar; the number shows stories waiting on you. Changes to a story that's already live go through the same checks, except quick fixes by an Editor."
+ },
+ {
+  "id": "chg-2026-12-08-desk",
+  "date": "2026-12-08",
+  "audience": "tribunees",
+  "title": "A smoother Writer's desk",
+  "body": "Paste or drop pictures straight into a story, add videos (up to 50 MB), and drop a cover photo onto the cover area. The cover now keeps its own shape (As uploaded), or you can frame it 16:9, 4:3 or square and switch any time. The settings are grouped, and the top bar stays in view while you write."
+ },
+ {
+  "id": "chg-2026-12-08-profile",
+  "date": "2026-12-08",
+  "audience": "tribunees",
+  "title": "Editing your profile",
+  "body": "Click your name in the top bar to open your profile, where Edit profile is always there for you (no need for Editing mode). If your bio couldn't be saved, you now see why. Bios are spaced like every other piece of writing on the site."
+ },
+ {
+  "id": "chg-2026-12-08-video",
+  "date": "2026-12-08",
+  "audience": "everyone",
+  "title": "Videos in stories",
+  "body": "Stories can now include videos, and cover photos keep the shape they were taken in."
+ },
+ {
+  "id": "chg-2026-12-08-staff-checks",
+  "date": "2026-12-08",
+  "audience": "staff",
+  "title": "Checking stories before they go live",
+  "body": "Every story now needs the Editors', the CAE's and the Advisor's approval before it goes on the site. Open Checks in the top bar to read a story, fix its text, approve it, or send it back to the writer with a note. The Advisor's approval publishes it."
+ },
+ {
   "id": "chg-2026-12-07-forum-length",
   "date": "2026-12-07",
   "audience": "tribunees",
@@ -5817,8 +6338,8 @@ const CHANGELOG_SEED = [
    only; their real accounts go in people.sql. */
 const SUPERVISORS = [
   { name: 'Demo Mudir', title: 'Mudir', login: 'mudir' },
-  { name: 'Demo CAE',       title: 'CAE',       login: 'cae' },
-  { name: 'Demo Advisor',   title: 'Advisor',   login: 'advisor' },
+  { name: 'Demo CAE',       title: 'CAE',       login: 'cae',     review: 'cae' },
+  { name: 'Demo Advisor',   title: 'Advisor',   login: 'advisor', review: 'advisor' },
 ];
 
 // Default categories, each inside one section (decided by Ammar, Oct 2026).
@@ -6080,6 +6601,17 @@ async function migrateLegacyData() {
   if (current < 22) {
     // v18–22 (Dec 2026): change-log entries for choosing the lead story,
     // the searchable story picker and checking fast typing scores.
+    const logged = new Set((await Store.list('changes')).map(c => c.id));
+    for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
+  }
+
+  // ─── v23 (Dec 2026): the three checks ───────────────────────────────
+  if (current < 23) {
+    // The demo CAE and Advisor get their checks; new change-log entries.
+    for (const a of await Store.list('allowlist')) {
+      const sup = SUPERVISORS.find(p => p.review && demoEmail(p) === (a.email || '').toLowerCase());
+      if (sup && a.review !== sup.review) { a.review = sup.review; await Store.save('allowlist', a); }
+    }
     const logged = new Set((await Store.list('changes')).map(c => c.id));
     for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
   }

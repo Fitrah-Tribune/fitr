@@ -44,6 +44,9 @@ raw("truncate public.fitr_records")
 raw("""insert into public.fitr_records(coll,id,owner,data) values
  ('allowlist','al-ammar','ammar@fiwa.sch.id','{"admin":true}'),
  ('allowlist','al-khal','khal@fiwa.sch.id','{"admin":false}'),
+ ('allowlist','al-cae','cae@fiwa.sch.id','{"supervisor":true,"title":"CAE","name":"Ustadz CAE","review":"cae"}'),
+ ('allowlist','al-adv','adv@fiwa.sch.id','{"supervisor":true,"title":"Advisor","name":"Ustadz Advisor","review":"advisor"}'),
+ ('allowlist','al-ed','ed@fiwa.sch.id','{"admin":false,"editor":true}'),
  ('tribunees','tri-khal','khal@fiwa.sch.id','{"name":"Khalifah","role":"Layout","grade":"G9","bio":""}'),
  ('tribunees','tri-ammar','ammar@fiwa.sch.id','{"name":"Ammar","role":"Founder","grade":"G9"}')""")
 # Most rules are tested with the site open to everyone at any hour;
@@ -51,6 +54,18 @@ raw("""insert into public.fitr_records(coll,id,owner,data) values
 raw("""insert into public.fitr_records(coll,id,owner,data) values ('settings','site',null,'{"gate":"open","hours":false}')""")
 GUEST=None; PUB='sam@gmail.com'; FIWA='student@fiwa.sch.id'; KHAL='khal@fiwa.sch.id'; ADMIN='ammar@fiwa.sch.id'
 FAKE='khal@fiwa.sch.id.evil.com'
+CAE='cae@fiwa.sch.id'; ADV='adv@fiwa.sch.id'; ED='ed@fiwa.sch.id'
+def act(who, rid, a, **kw): return save(who, 'reviews', {'id': rid, 'act': a, **kw})
+def publish(writer, fields):
+    # A story goes live through the three checks (Dec 2026).
+    ok, out = save(writer, 'reviews', {'fields': fields})
+    if not ok: return ok, out
+    rid = json.loads(out)['id']
+    for who in ([ED] if writer == ADMIN else [ADMIN], [CAE], [ADV]):
+        ok, out = act(who[0], rid, 'approve')
+        if not ok: return ok, out
+    aid = json.loads(out)['articleId']
+    return q(writer, f"select public.fitr_get('articles', '{aid}')")
 
 # Role checks
 for who,t,a in [(GUEST,'f','f'),(PUB,'f','f'),(FIWA,'f','f'),(KHAL,'t','f'),(ADMIN,'t','t'),(FAKE,'f','f')]:
@@ -60,7 +75,7 @@ for who,t,a in [(GUEST,'f','f'),(PUB,'f','f'),(FIWA,'f','f'),(KHAL,'t','f'),(ADM
 # Allowlist / emails
 check('guest sees no allowlist', lst(GUEST,'allowlist')==[])
 check('Khalifah sees only own allowlist row', [r['id'] for r in lst(KHAL,'allowlist')]==['al-khal'])
-check('admin sees whole allowlist', len(lst(ADMIN,'allowlist'))==2)
+check('admin sees whole allowlist', len(lst(ADMIN,'allowlist'))==5)
 check('Khalifah cannot add to allowlist', not save(KHAL,'allowlist',{'email':'x@fiwa.sch.id','admin':True})[0])
 tg = lst(GUEST,'tribunees')
 check('guest sees roster without emails', len(tg)==2 and all('email' not in t for t in tg), tg)
@@ -93,26 +108,80 @@ check('Khalifah cannot delete Tribunee', not rm(KHAL,'tribunees','tri-ammar')[0]
 check('guest cannot publish', not save(GUEST,'articles',{'title':'x'})[0])
 check('public user cannot publish', not save(PUB,'articles',{'title':'x'})[0])
 check('FIWA non-Tribunee cannot publish', not save(FIWA,'articles',{'title':'x'})[0])
-ok,out = save(KHAL,'articles',{'title':'Story','section':'external','visibility':'public','authorEmail':'spoof@x.com'})
+check('Tribunee cannot publish straight to the site', not save(KHAL,'articles',{'title':'Story','section':'external'})[0])
+check('admin cannot skip the checks either', not save(ADMIN,'articles',{'title':'Story','section':'external'})[0])
+ok,out = publish(KHAL,{'title':'Story','section':'external','visibility':'public','authorEmail':'spoof@x.com'})
 art = json.loads(out); check('Tribunee publishes, owner is the signed-in writer', ok and art.get('authorEmail')==KHAL, out)
-ok,out = save(KHAL,'articles',{'title':'Secret','section':'external','visibility':'fiwa'})
+ok,out = publish(KHAL,{'title':'Secret','section':'external','visibility':'fiwa'})
 fid = json.loads(out)['id']
 check('guest sees public article without writer email', [a for a in lst(GUEST,'articles') if a['id']==art['id'] and 'authorEmail' not in a]!=[])
 check('guest cannot see FIWA-only article', fid not in [a['id'] for a in lst(GUEST,'articles')])
 check('public user cannot see FIWA-only article', fid not in [a['id'] for a in lst(PUB,'articles')])
 check('FIWA user sees FIWA-only article', fid in [a['id'] for a in lst(FIWA,'articles')])
 # Internal News is always FIWA-only, even when an editor asks for Public.
-ok,out = save(KHAL,'articles',{'title':'Inside FIWA','section':'internal','visibility':'public'})
+ok,out = publish(KHAL,{'title':'Inside FIWA','section':'internal','visibility':'public'})
 inner = json.loads(out)
 check('Internal News is saved as FIWA-only', ok and inner.get('visibility')=='fiwa', out)
 check('guest cannot see Internal News', inner['id'] not in [a['id'] for a in lst(GUEST,'articles')])
 check('Gmail reader cannot see Internal News', inner['id'] not in [a['id'] for a in lst(PUB,'articles')])
 check('guest cannot open Internal News by id', q(GUEST, f"select coalesce(public.fitr_get('articles', '{inner['id']}')::text, 'null')")[1]=='null')
 check('FIWA reader sees Internal News', inner['id'] in [a['id'] for a in lst(FIWA,'articles')])
-ok,out = save(ADMIN,'articles',{'title':'No section','visibility':'public'})
+ok,out = publish(ADMIN,{'title':'No section','visibility':'public'})
 check('a story with no section is FIWA-only', ok and json.loads(out)['id'] not in [a['id'] for a in lst(GUEST,'articles')], out)
 ok,out = save(ADMIN,'articles',{**{k:v for k,v in art.items() if k!='authorEmail'},'title':'Story (edited)'})
 check('editing keeps original writer', ok and [a for a in lst(KHAL,'articles') if a['id']==art['id']][0].get('authorEmail')==KHAL, out)
+check('a non-Editor Tribunee cannot change a published story', not save(KHAL,'articles',{**{k:v for k,v in art.items() if k!='authorEmail'},'title':'Sneaky'})[0])
+check('an Editor fixes a published story', save(ED,'articles',{**{k:v for k,v in art.items() if k!='authorEmail'},'title':'Story (fixed)'})[0])
+
+# The three checks: Editors, CAE, Advisor (Ammar, Dec 2026)
+ok,out = save(KHAL,'reviews',{'fields':{'title':'Checked story','section':'external','visibility':'public','body':'<p>x</p>'},'stage':'published','log':[]})
+rv = json.loads(out) if ok else {}
+check('a story sent in starts with the Editors', ok and rv.get('stage')=='editors' and len(rv.get('log',[]))==1, out)
+rid = rv.get('id')
+check('guest cannot see stories being checked', lst(GUEST,'reviews')==[])
+check('FIWA student cannot see stories being checked', lst(FIWA,'reviews')==[])
+check('supervisor sees stories being checked', rid in [r['id'] for r in lst(CAE,'reviews')])
+check('writer cannot approve their own story', not act(KHAL,rid,'approve')[0])
+check('CAE cannot skip the Editors', not act(CAE,rid,'approve')[0])
+check('Advisor cannot skip the Editors', not act(ADV,rid,'approve')[0])
+check('FIWA student cannot approve', not act(FIWA,rid,'approve')[0])
+check('sending back needs a note', not act(ED,rid,'return')[0])
+ok,out = act(ED,rid,'return',note='Fix the date')
+check('Editor sends it back', ok and json.loads(out)['stage']=='returned', out)
+check('nobody approves while the writer fixes it', not act(ADMIN,rid,'approve')[0])
+check('another Tribunee cannot fix it', not act(ADMIN,rid,'edit',fields={'title':'x'})[0])
+ok,out = act(KHAL,rid,'send',fields={'title':'Checked story','section':'external','visibility':'public','body':'<p>fixed</p>'})
+check('writer sends it in again, back to the Editors', ok and json.loads(out)['stage']=='editors', out)
+ok,out = act(ED,rid,'approve')
+check('an Editor (not admin) approves', ok and json.loads(out)['stage']=='cae', out)
+check('Editor cannot approve the CAE check', not act(ED,rid,'approve')[0])
+check('writer cannot change it during the CAE check', not act(KHAL,rid,'edit',fields={'title':'x'})[0])
+ok,out = act(CAE,rid,'edit',fields={'title':'Checked story','section':'external','visibility':'public','body':'<p>fixed by CAE</p>'})
+check('the CAE fixes the text', ok and 'CAE' in json.loads(out)['fields']['body'], out)
+check('stage cannot be set by the browser', act(CAE,rid,'edit',stage='published')[0] and json.loads(q(KHAL,f"select public.fitr_get('reviews','{rid}')")[1])['stage']=='cae')
+ok,out = act(CAE,rid,'approve')
+check('CAE approves, on to the Advisor', ok and json.loads(out)['stage']=='advisor', out)
+check('CAE cannot also pass the Advisor check', not act(CAE,rid,'approve')[0])
+ok,out = act(ADV,rid,'approve')
+rv = json.loads(out) if ok else {}
+check('Advisor approves and the story goes live', ok and rv.get('stage')=='published' and rv.get('articleId'), out)
+live = [a for a in lst(GUEST,'articles') if a['id']==rv.get('articleId')]
+check('the live story has the fixed text, public', live and 'CAE' in live[0].get('body',''), live)
+check('the live story belongs to the writer', [a for a in lst(KHAL,'articles') if a['id']==rv.get('articleId')][0].get('authorEmail')==KHAL)
+check('a live story cannot be approved again', not act(ADV,rid,'approve')[0])
+check('log has every step', len(rv.get('log',[]))==6, rv.get('log'))
+# Changes to a published story go through the checks too.
+ok,out = save(KHAL,'reviews',{'articleId':art['id'],'fields':{**{k:v for k,v in art.items() if k not in ('id','authorEmail','createdAt','updatedAt')},'title':'Story v2'}})
+rid2 = json.loads(out)['id'] if ok else None
+check('writer sends changes to a live story', ok, out)
+for who in (ED, CAE, ADV): act(who, rid2, 'approve')
+check('approved changes replace the live story', [a for a in lst(KHAL,'articles') if a['id']==art['id']][0]['title']=='Story v2')
+ok,out = save(KHAL,'reviews',{'fields':{'title':'Taken back','section':'internal'}})
+rid3 = json.loads(out)['id']
+check('another Tribunee cannot take back a story', not rm(ED,'reviews',rid3)[0])
+check('writer takes back a story', rm(KHAL,'reviews',rid3)[0])
+check('checking a story that does not exist fails', not act(ED,'rev-nope','approve')[0])
+
 check('timestamps are milliseconds', isinstance(art['createdAt'],int) and art['createdAt']>1.7e12)
 
 # Featured / categories

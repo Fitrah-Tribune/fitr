@@ -83,7 +83,8 @@ fitr/
 | `/about`, `/about/standards`, `/about/tribunees` | `about` | `About.jsx` |
 | `/article/:id` | `article` | `Article.jsx` |
 | `/tribunee/:id` | `tribunee` | `Tribunee.jsx` |
-| `/write`, `/write/:id` | `write` | `Write.jsx` (the Writer's desk; Tribunees only) |
+| `/write`, `/write/:id` | `write` | `Write.jsx` (the Writer's desk; Tribunees only. `/write/rev-…` opens a story being checked for whoever holds it, supervisors included) |
+| `/review`, `/review/:id` | `review` | `Review.jsx` (Checks: every story on its way through the Editors, the CAE and the Advisor; Tribunees and supervisors) |
 | `/more` | `more` | `More.jsx` (extras: the Student Challenge leads with its top 5, the weather sits in the side column; real React) |
 | `/chat` | — | redirects to `/feedback` (the Newsroom) |
 | `/whats-new` | `changes` | `Changes.jsx` (the change log, by rank; linked in the footer; real React) |
@@ -218,8 +219,25 @@ the advisor. An allowlist entry with `supervisor: true`, a `title` (their
 named role, shown beside their name) and a `name`. They read everything
 the team reads (the forum, the editors' inbox, the Newsroom chat, every
 change-log entry) and can remove chat messages. They are not Tribunees or
-admins: they don't publish, post, reply to notes or change the site
-(`Auth.isSupervisor()`, `Auth.title()`).
+admins: they don't post, reply to notes or change the site
+(`Auth.isSupervisor()`, `Auth.title()`). The CAE and the Advisor do
+check stories (below).
+
+**The three checks (Ammar, Dec 2026)**
+- No story goes straight onto the site. The writer sends it in from the
+  Writer's desk (a `reviews` record); then the **Editors** (admins, and
+  allowlist entries with `editor: true`), the **CAE** (`review: 'cae'`) and
+  the **Advisor** (`review: 'advisor'`) each approve it or send it back
+  with a note. The Advisor's approval publishes it. Checks page: `/review`.
+- Whoever holds the story can fix its text: the checker of the current
+  stage, or the writer once it's sent back. A story sent back starts again
+  with the Editors. The writer can't pass the Editors stage on their own
+  story.
+- Changes to a live story go through the same checks; only an Editor may
+  change a live story directly (corrections).
+- The stage and the history (who sent, approved or sent back, with notes)
+  are set by the database (`fitr_save` 'reviews', `fitr_can_review`),
+  never the browser. Only the team and supervisors see stories in checks.
 
 **FIWA-only (decided by Ammar, Nov 2026, after the Mudir's concern about
 the public seeing FIWA's internal matters):** the site is for the FIWA
@@ -375,7 +393,8 @@ public user, a non-admin Tribunee, and an admin.
   messages), `drafts` (the Writer's desk's unpublished work, one per writer
   per article), `featured` (front-page picks), `newsTabs` (categories),
   `typing` (Student Challenge scores, one per person), `chat` (Newsroom
-  chat messages), `changes` (the change log).
+  chat messages), `changes` (the change log), `reviews` (stories going
+  through the three checks).
   (`comments` is legacy and wiped.) On Supabase they all live in one table,
   `fitr_records`, reached only through `fitr_list/get/save/remove`.
 - **The permission rules above are enforced in `supabase/schema.sql`.**
@@ -386,7 +405,12 @@ public user, a non-admin Tribunee, and an admin.
   see them. A feedback sender's name isn't stored unless they chose to show
   it.
 - Photos and PDFs picked in the editors are uploaded to the `media` bucket;
-  records keep only the link. No base64 in the database.
+  records keep only the link. No base64 in the database. Videos in stories
+  (MP4, WebM, MOV, up to 50 MB) are uploaded the moment they're added
+  (`Store.uploadFile`); `cleanRichHTML` keeps a `<video>` only when it
+  comes from that storage, always with controls and never autoplaying.
+- A story's cover photo is stored whole; `coverAspect` only frames it
+  (`coverOriginal: true` = the photo's own shape, the default).
 - Demo-only schema changes: bump `SCHEMA_VERSION` and add a guarded step in
   `migrateLegacyData()` (`if (current < N)`). On Supabase, migrations and
   seeding don't run in the browser; change data with SQL in `supabase/`.
