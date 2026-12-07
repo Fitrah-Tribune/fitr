@@ -158,7 +158,8 @@ $$;
 -- The time in Jakarta. Rule tests set fitr.test_now to try other times.
 create or replace function public.fitr_now_wib() returns timestamp
 language sql stable as $$
-  select coalesce(nullif(current_setting('fitr.test_now', true), '')::timestamp,
+  -- Only the database owner (the rule tests) can move the clock.
+  select coalesce(case when session_user = 'postgres' then nullif(current_setting('fitr.test_now', true), '')::timestamp end,
                   now() at time zone 'Asia/Jakarta')
 $$;
 
@@ -455,6 +456,8 @@ begin
       raise exception 'You sent too many notes too quickly. You can write to the editors again after %',
         to_char(public.fitr_notes_blocked_until() at time zone 'Asia/Jakarta', 'DD Mon, HH24:MI');
     end if;
+    -- One at a time per sender, so notes fired all at once are counted too.
+    perform pg_advisory_xact_lock(hashtext('notes:' || me));
     -- New notes are counted against notes, additions against additions
     -- (a note's first message is saved right after the note itself).
     if (select count(*) from public.fitr_records m
@@ -498,7 +501,7 @@ begin
       select 1 from jsonb_each(v) kv
       where kv.key in ('photo', 'coverImage', 'image', 'img', 'src', 'thumb', 'frontPage', 'cover')
         and jsonb_typeof(kv.value) = 'string' and kv.value #>> '{}' <> ''
-        and kv.value #>> '{}' !~ '^(https?://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9/._%~+=&?#,-]*|/[A-Za-z0-9/._%~+=&?#,-]*|private:[A-Za-z0-9/._-]+|data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+)$'))
+        and kv.value #>> '{}' !~ '^(https?://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9/._%~+=&?#,-]*|/([A-Za-z0-9._%~+=&?#,-][A-Za-z0-9/._%~+=&?#,-]*)?|private:[A-Za-z0-9/._-]+|data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+)$'))
   then
     raise exception 'That picture link can''t be used';
   end if;
@@ -821,11 +824,16 @@ create policy "fitr editions: admins remove" on storage.objects
 drop policy if exists "fitr media: Tribunees upload" on storage.objects;
 create policy "fitr media: Tribunees upload" on storage.objects
   for insert to authenticated
-  with check (bucket_id = 'media' and public.fitr_is_tribunee());
+  with check (bucket_id = 'media' and public.fitr_is_tribunee() and public.fitr_gate() = '');
 -- Admins can really take a photo down (consent requests, the images ruling).
 drop policy if exists "fitr media: admins remove" on storage.objects;
 create policy "fitr media: admins remove" on storage.objects
   for delete to authenticated
+  using (bucket_id = 'media' and public.fitr_is_admin());
+-- Supabase needs to read an object before deleting it, so admins can.
+drop policy if exists "fitr media: admins read" on storage.objects;
+create policy "fitr media: admins read" on storage.objects
+  for select to authenticated
   using (bucket_id = 'media' and public.fitr_is_admin());
 
 -- =====================================================================

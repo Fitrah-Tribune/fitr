@@ -402,6 +402,7 @@ check('a numeric edition is fine', save(ADMIN,'corrections',{'edition':6,'note':
 # Security round 1 (Dec 2026)
 check('an id that could break out into script is refused', not save(KHAL,'drafts',{'id':"x');alert(1)//",'fields':{}})[0])
 check('a picture link with quotes is refused', not save(KHAL,'threads',{'body':'hi','photo':'x" onerror="alert(1)','category':'general'})[0])
+check('a picture link to another site by // is refused', not save(KHAL,'threads',{'body':'hi','photo':'//evil.example/x.png','category':'general'})[0])
 check('a storage picture link is fine', save(KHAL,'threads',{'body':'hi','photo':'https://abc.supabase.co/storage/v1/object/public/media/a.jpg','category':'general'})[0])
 check('nested picture links are checked too', not save(KHAL,'drafts',{'id':'draft-khal-x','fields':{'coverImage':"');}<script>"}})[0])
 ok,out = save(KHAL,'threads',{'body':'hello','category':'general','author':'Ammar'})

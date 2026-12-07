@@ -413,7 +413,7 @@ const escapeHtml = (s) => String(s ?? '')
 /* A picture link safe to put in src="…" or url('…'): our storage, a path on
    this site, or an inline image. Anything else (quotes, brackets, script)
    comes back empty. The database refuses unsafe links too (schema.sql). */
-const SAFE_URL = /^(https?:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9\/._%~+=&?#,-]*|\/[A-Za-z0-9\/._%~+=&?#,-]*|data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+)$/;
+const SAFE_URL = /^(https?:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9\/._%~+=&?#,-]*|\/([A-Za-z0-9._%~+=&?#,-][A-Za-z0-9\/._%~+=&?#,-]*)?|data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+)$/;
 const safeUrl = (u) => (typeof u === 'string' && SAFE_URL.test(u)) ? escapeHtml(u) : '';
 
 const initials = (name) => name.split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase();
@@ -1526,7 +1526,7 @@ const Editor = {
     // Count the pages from the PDF itself when it changes.
     let pages = pdf === existing.pdf ? existing.pages || 0 : 0;
     if (pdf && !pages && window.pdfjsLib) {
-      try { pages = (await pdfjsLib.getDocument(await Store.fileUrl(pdf)).promise).numPages; }
+      try { pages = (await pdfjsLib.getDocument({ url: await Store.fileUrl(pdf), isEvalSupported: false }).promise).numPages; }
       catch (err) { toast('Saved, but the PDF could not be opened. Check its address.', 'error'); }
     }
 
@@ -2478,7 +2478,7 @@ async function importFromPDF(file) {
     return null;
   }
   const buffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+  const pdf = await pdfjsLib.getDocument({ data: buffer, isEvalSupported: false }).promise;
   const pageTexts = [];
   const allImages = [];
 
@@ -2602,7 +2602,7 @@ function mediaOrigin() {
   try { return new URL(supabaseDriver.client.supabaseUrl).origin; } catch { return ''; }
 }
 function richImageOk(v) {
-  if (/^data:image\/(png|jpe?g|gif|webp);/.test(v) || /^\/(?!\/)/.test(v)) return true;
+  if (/^data:image\/(png|jpe?g|gif|webp);/.test(v) || /^\/(?![\/\\])/.test(v)) return true;
   const origin = mediaOrigin();
   return !!origin && v.startsWith(origin.toLowerCase() + '/storage/v1/object/public/media/');
 }
@@ -2628,7 +2628,7 @@ function cleanRichHTML(html) {
       for (const { name, value } of [...el.attributes]) {
         const v = value.trim().toLowerCase();
         const ok = RICH_ATTRS.has(name)
-          && !(name === 'href' && !/^(https?:|mailto:|\/|#)/.test(v))
+          && !(name === 'href' && !/^(https?:|mailto:|\/(?![\/\\])|#)/.test(v))
           && !(name === 'src' && !richImageOk(v));
         if (!ok) el.removeAttribute(name);
       }
@@ -4296,7 +4296,7 @@ const Editions = {
     if (!window.pdfjsLib) return;
     for (const c of root.querySelectorAll('canvas.ed-pdf-cover')) {
       try {
-        const doc = await pdfjsLib.getDocument(c.dataset.pdf).promise;
+        const doc = await pdfjsLib.getDocument({ url: c.dataset.pdf, isEvalSupported: false }).promise;
         const page = await doc.getPage(1);
         const vp = page.getViewport({ scale: 600 / page.getViewport({ scale: 1 }).width });
         c.width = vp.width; c.height = vp.height;
@@ -4523,7 +4523,7 @@ const EditionReader = {
       return;
     }
     try {
-      const doc = await pdfjsLib.getDocument(edition.pdf).promise;
+      const doc = await pdfjsLib.getDocument({ url: edition.pdf, isEvalSupported: false }).promise;
       if (token !== this.token) return;
       this.doc = doc;
     } catch (err) {
