@@ -96,6 +96,8 @@ const supabaseDriver = {
   _cache: new Map(),          // coll → { at, promise } (lists, kept briefly)
   CACHE_MS: 30000,
   _uploads: new Map(),        // data: URL → its uploaded link, this session
+  // Uploads per person per day (fitr_upload_ok in schema.sql).
+  UPLOAD_LIMIT: 'You’ve reached today’s upload limit (60 files a day, 5 of them videos). Try again tomorrow.',
 
   async _rpc(fn, args) {
     const { data, error } = await this.client.rpc(fn, args);
@@ -178,6 +180,7 @@ const supabaseDriver = {
     const bucket = this.client.storage.from(priv ? 'editions' : 'media');
     const { error } = await bucket.upload(path, new Blob([bytes], { type }), { contentType: type, upsert: false });
     // Already uploaded (same content) is fine: the link is the same.
+    if (error && /row-level security|policy/i.test(error.message)) throw new Error(supabaseDriver.UPLOAD_LIMIT);
     if (error && !/exists|duplicate/i.test(error.message)) throw new Error('Upload failed: ' + error.message);
     return priv ? `private:${path}` : bucket.getPublicUrl(path).data.publicUrl;
   },
@@ -191,6 +194,7 @@ const supabaseDriver = {
     const path = `${coll}/${hash}.${ext}`;
     const bucket = this.client.storage.from('media');
     const { error } = await bucket.upload(path, file, { contentType: file.type, upsert: false });
+    if (error && /row-level security|policy/i.test(error.message)) throw new Error(this.UPLOAD_LIMIT);
     if (error && !/exists|duplicate/i.test(error.message)) throw new Error(error.message);
     return bucket.getPublicUrl(path).data.publicUrl;
   },
@@ -1446,7 +1450,7 @@ const Editor = {
   },
 
   async deleteArticle(id) {
-    if (!(await Auth.isTribunee())) return;
+    if (!(await Auth.isEditor())) { toast('Only Editors can take a story off the site', 'error'); return; }
     if (!confirm('Delete this article? This cannot be undone.')) return;
     await Store.remove('articles', id);
     Editor._articleState?.discardDraft?.();
@@ -1456,7 +1460,7 @@ const Editor = {
   },
 
   async deleteArticleAndReturn(id) {
-    if (!(await Auth.isTribunee())) return;
+    if (!(await Auth.isEditor())) { toast('Only Editors can take a story off the site', 'error'); return; }
     if (!confirm('Delete this article? This cannot be undone.')) return;
     await Store.remove('articles', id);
     Router.go('news');
@@ -4273,6 +4277,7 @@ Pages.article = {
     const tabs = await Store.list('newsTabs');
     const tabLabel = tabs.find(t => t.id === a.tab)?.label || '';
     const isEditing = Editor.active;
+    const isEditor = isEditing && await Auth.isEditor();
     const coverAspect = parseAspect(a.coverAspect, 16/9);
 
     // Writers: match each name in the byline to a Tribunee profile, if any.
@@ -4336,8 +4341,8 @@ Pages.article = {
           </div>
           ${isEditing ? `
             <div class="article-edit-bar">
-              <button class="btn-ghost" onclick="Editor.editArticleById('${a.id}')">Edit article</button>
-              <button class="btn-ghost" style="color: #c0392b; border-color: rgba(192,57,62,0.4);" onclick="Editor.deleteArticleAndReturn('${a.id}')">Delete</button>
+              <button class="btn-ghost" onclick="Editor.editArticleById('${a.id}')">${isEditor ? 'Edit article' : 'Suggest changes'}</button>
+              ${isEditor ? `<button class="btn-ghost" style="color: #c0392b; border-color: rgba(192,57,62,0.4);" onclick="Editor.deleteArticleAndReturn('${a.id}')">Delete</button>` : ''}
             </div>
           ` : ''}
         </div>

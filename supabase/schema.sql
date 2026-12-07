@@ -626,6 +626,12 @@ begin
       if coalesce(data_ #>> '{fields,edition}', '') !~ '^([0-9]{1,4})?$' then raise exception 'The edition must be a number'; end if;
       if not exists_ then
         if not trib then raise exception 'Only Tribunees send stories in'; end if;
+        -- At most five stories in the checks per writer at once, so the
+        -- Editors' list can't be flooded (security review, Dec 2026).
+        if (select count(*) from public.fitr_records r where r.coll = 'reviews' and r.owner = me
+            and coalesce(r.data ->> 'stage', '') <> 'published') >= 5 then
+          raise exception 'You already have five stories in the checks. Wait for one to finish, or take one back.';
+        end if;
         if coalesce(trim(data_ #>> '{fields,title}'), '') = '' then raise exception 'Title is required'; end if;
         aid_ := nullif(data_ ->> 'articleId', '');
         if aid_ is not null and not exists (select 1 from public.fitr_records r where r.coll = 'articles' and r.id = aid_) then
@@ -864,7 +870,11 @@ begin
   if not found then return; end if;
 
   case coll
-    when 'articles', 'featured', 'newsTabs' then
+    when 'articles' then
+      -- Taking a story off the site is an Editor's call, like changing it
+      -- (security review, Dec 2026).
+      if not public.fitr_can_review('editors') then raise exception 'Only Editors can take a story off the site'; end if;
+    when 'featured', 'newsTabs' then
       if not trib then raise exception 'Only Tribunees can do that'; end if;
     when 'editions', 'corrections', 'tribunees', 'allowlist', 'changes' then
       if not admin then raise exception 'Only admins can do that'; end if;
@@ -940,10 +950,24 @@ create policy "fitr editions: admins remove" on storage.objects
   for delete to authenticated
   using (bucket_id = 'editions' and public.fitr_is_admin());
 
+-- Uploads per person per day (security review, Dec 2026: the bucket is
+-- public and videos are big): 60 files, of which 5 videos.
+create or replace function public.fitr_upload_ok(name text) returns boolean
+language sql stable security definer set search_path = public, storage as $$
+  select auth.uid() is not null
+    and (select count(*) from storage.objects o
+         where o.owner = auth.uid() and o.created_at > now() - interval '1 day') < 60
+    and (fitr_upload_ok.name !~* '\.(mp4|webm|mov)$' or (select count(*) from storage.objects o
+         where o.owner = auth.uid() and o.created_at > now() - interval '1 day'
+           and o.name ~* '\.(mp4|webm|mov)$') < 5)
+$$;
+grant execute on function public.fitr_upload_ok(text) to authenticated;
+
 drop policy if exists "fitr media: Tribunees upload" on storage.objects;
 create policy "fitr media: Tribunees upload" on storage.objects
   for insert to authenticated
-  with check (bucket_id = 'media' and (public.fitr_is_tribunee() or public.fitr_is_supervisor()) and public.fitr_gate() = '');
+  with check (bucket_id = 'media' and (public.fitr_is_tribunee() or public.fitr_is_supervisor()) and public.fitr_gate() = ''
+              and public.fitr_upload_ok(name));
 -- Admins can really take a photo down (consent requests, the images ruling).
 drop policy if exists "fitr media: admins remove" on storage.objects;
 create policy "fitr media: admins remove" on storage.objects

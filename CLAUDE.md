@@ -234,7 +234,8 @@ check stories (below).
   with the Editors. The writer can't pass the Editors stage on their own
   story.
 - Changes to a live story go through the same checks; only an Editor may
-  change a live story directly (corrections).
+  change a live story directly (corrections) or take it off the site. A
+  writer has at most five stories in the checks at once.
 - The stage and the history (who sent, approved or sent back, with notes)
   are set by the database (`fitr_save` 'reviews', `fitr_can_review`),
   never the browser. Only the team and supervisors see stories in checks.
@@ -406,7 +407,7 @@ public user, a non-admin Tribunee, and an admin.
   it.
 - Photos and PDFs picked in the editors are uploaded to the `media` bucket;
   records keep only the link. No base64 in the database. Videos in stories
-  (MP4, WebM, MOV, up to 50 MB) are uploaded the moment they're added
+  (MP4, WebM, MOV, up to 50 MB; each person uploads at most 60 files a day, 5 of them videos) are uploaded the moment they're added
   (`Store.uploadFile`); `cleanRichHTML` keeps a `<video>` only when it
   comes from that storage, always with controls and never autoplaying.
 - A story's cover photo is stored whole; `coverAspect` only frames it

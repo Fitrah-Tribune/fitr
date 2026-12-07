@@ -182,6 +182,24 @@ check('another Tribunee cannot take back a story', not rm(ED,'reviews',rid3)[0])
 check('writer takes back a story', rm(KHAL,'reviews',rid3)[0])
 check('checking a story that does not exist fails', not act(ED,'rev-nope','approve')[0])
 
+check('a Tribunee cannot delete a live story', not rm(KHAL,'articles',art['id'])[0])
+# Five stories in the checks at once, at most (security review, Dec 2026).
+for i in range(6): last = save(KHAL,'reviews',{'fields':{'title':f'Flood {i}','section':'internal'}})
+check('a writer has at most five stories in the checks', not last[0] and 'five' in last[1], last)
+raw("delete from public.fitr_records where coll='reviews' and data #>> '{fields,title}' like 'Flood%'")
+# Upload limits per person per day.
+U1='11111111-1111-1111-1111-111111111111'
+def upq(name):
+    ok, out = q(None, "select 1")  # warm
+    r = raw(f"""begin; set local role authenticated; select set_config('request.jwt.claims', '{{"email":"khal@fiwa.sch.id","sub":"{U1}"}}', true); select public.fitr_upload_ok('{name}'); commit;""")
+    return r[1].split('\n')[-1] == 't'
+check('an upload is allowed', upq('articles/a.jpg'))
+raw(f"insert into storage.objects(bucket_id,name,owner) select 'media','articles/v'||g||'.mp4','{U1}' from generate_series(1,5) g")
+check('a sixth video in a day is refused', not upq('articles/x.mp4'))
+check('pictures still go up after five videos', upq('articles/b.jpg'))
+raw(f"insert into storage.objects(bucket_id,name,owner) select 'media','articles/p'||g||'.jpg','{U1}' from generate_series(1,55) g")
+check('the 61st upload in a day is refused', not upq('articles/c.jpg'))
+raw("delete from storage.objects")
 check('timestamps are milliseconds', isinstance(art['createdAt'],int) and art['createdAt']>1.7e12)
 
 # Featured / categories
