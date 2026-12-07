@@ -28,7 +28,8 @@ export default function Closed({ access }) {
         <h2 className="closed-title">Fitrah Tribune is being tested</h2>
         <p className="closed-text">
           For now, only Tribunees and our alpha testers can open the website.
-          It opens to the rest of FIWA soon, in shaa Allah.
+          It opens to the rest of the Ikhwan sector soon, in shaa Allah.
+          Like the printed paper, Fitrah Tribune is for FIWA’s Ikhwan sector.
         </p>
         {access.signedIn ? (
           <p className="closed-who">
