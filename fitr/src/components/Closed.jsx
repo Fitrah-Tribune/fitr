@@ -27,12 +27,14 @@ export default function Closed({ access }) {
         <div className="closed-kicker">Alpha testing</div>
         <h2 className="closed-title">Fitrah Tribune is being tested</h2>
         <p className="closed-text">
-          For now, only Tribunees and our alpha testers can open the website.
-          It opens to the rest of FIWA soon, in shaa Allah.
+          For now, only Tribunees and the alpha testers can open the website.
+          Insya’Allah, it’ll be opened for the rest of FIWA. In the mean time, go back to
+          focusing on KBM and the exams bro why are you opening this useless website in the
+          middle of the exam season go back to learning
         </p>
         {access.signedIn ? (
           <p className="closed-who">
-            You’re signed in as <b>{F.Auth.current().email}</b>, which isn’t on the testers’ list.
+            <span>You’re signed in as <b>{F.Auth.current().email}</b>, which isn’t on the testers’ list.</span>
             <button className="btn-ghost" onClick={() => F.SignIn.signOut()}>Sign out</button>
           </p>
         ) : (
