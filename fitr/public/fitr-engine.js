@@ -4626,7 +4626,7 @@ Pages.forum = {
      menu, minus images) plus one optional photo. No titles, replies or
      likes: readers respond through Feedback & Corrections. An admin can
      pin one announcement. Admins delete any post; a Tribunee their own. */
-  LIMIT: 500,
+  LIMIT: 2000,   // characters of text (Ammar, Dec 2026: 500 was too short for announcements)
   state: { tab: 'all', composeCategory: 'general', photo: '' },
   _rte: null,
 
@@ -5794,6 +5794,13 @@ const CHANGELOG_SEED = [
   "audience": "tribunees",
   "title": "Pictures and styles in stories",
   "body": "Pictures in stories, posts and bios now have to be uploaded to the site; pictures linked from other websites don’t show (they could track readers). Text styles still work, but a story can no longer place anything over the rest of the page."
+ },
+ {
+  "id": "chg-2026-12-07-forum-length",
+  "date": "2026-12-07",
+  "audience": "tribunees",
+  "title": "Longer forum posts",
+  "body": "Forum posts can now be up to 2,000 characters (it was 500), so announcements have room to explain things properly."
  },
  {
   "id": "chg-2026-12-07-staff-hours",
