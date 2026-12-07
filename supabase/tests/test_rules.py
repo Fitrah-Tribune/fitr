@@ -16,7 +16,19 @@ def q(who, sql):
     if r.returncode: return False, r.stderr.strip().split('\n')[0].replace('ERROR:  ','')
     lines = r.stdout.strip().split('\n')[1:]  # drop set_config output
     return True, '\n'.join(lines)
-def save(who, coll, item): return q(who, f"select public.fitr_save('{coll}', $j${json.dumps(item)}$j$::jsonb)")
+def save(who, coll, item):
+    # Typing results carry the keys behind them (Dec 2026); the tests give a
+    # person-like set unless a test says otherwise, and skip the one-result-
+    # per-25-seconds limit, which is tested on its own.
+    if coll == 'typing' and 'review' not in item:
+        item = dict(item)
+        keep = item.pop('_raw', False)
+        if 'ks' not in item and not keep:
+            try: r = float(item.get('raw', 0))
+            except Exception: r = 0
+            item['ks'] = {'n': round(r * 2.5 * 1.05), 'bad': 0, 'span': 29500, 'cv': 0.5, 'fast': 0}
+        if not keep and who: raw(f"update public.fitr_records set data = data - 'lastAt' where coll='typing' and owner='{who}'")
+    return q(who, f"select public.fitr_save('{coll}', $j${json.dumps(item)}$j$::jsonb)")
 def lst(who, coll):
     ok, out = q(who, f"select coalesce(json_agg(x), '[]') from public.fitr_list('{coll}') x")
     return json.loads(out) if ok else out
@@ -34,6 +46,9 @@ raw("""insert into public.fitr_records(coll,id,owner,data) values
  ('allowlist','al-khal','khal@fiwa.sch.id','{"admin":false}'),
  ('tribunees','tri-khal','khal@fiwa.sch.id','{"name":"Khalifah","role":"Layout","grade":"G9","bio":""}'),
  ('tribunees','tri-ammar','ammar@fiwa.sch.id','{"name":"Ammar","role":"Founder","grade":"G9"}')""")
+# Most rules are tested with the site open to everyone at any hour;
+# the alpha gate and opening hours are tested at the end.
+raw("""insert into public.fitr_records(coll,id,owner,data) values ('settings','site',null,'{"gate":"open","hours":false}')""")
 GUEST=None; PUB='sam@gmail.com'; FIWA='student@fiwa.sch.id'; KHAL='khal@fiwa.sch.id'; ADMIN='ammar@fiwa.sch.id'
 FAKE='khal@fiwa.sch.id.evil.com'
 
@@ -238,12 +253,50 @@ check('Tribunee score marked Tribunee, from the allowlist', [r['tribunee'] for r
 check('browser cannot mark itself a Tribunee', save(FIWA,'typing',{'wpm':90,'acc':99,'raw':95,'tribunee':True})[0] and [r['tribunee'] for r in lst(KHAL,'typing') if r['name']!='Khalifah']==[False])
 check('admin removes a score', rm(ADMIN,'typing',sid)[0] and len(lst(ADMIN,'typing'))==1)
 
-# Supervisors (Nov 2026): the Principal, the CAE, the advisor
-SUP='principal@fiwa.sch.id'
+# Fast scores wait for an admin's check (Ammar, Dec 2026)
+FAST='fast@fiwa.sch.id'
+def mine_of(who, owner_name):
+    return [r for r in lst(who,'typing') if r.get('name')==owner_name]
+ok,out = save(FAST,'typing',{'wpm':80,'acc':97,'raw':84}); fid = json.loads(out)['id'] if ok else ''
+ok,out = save(FAST,'typing',{'wpm':250,'acc':100,'raw':250}); r = json.loads(out) if ok else {}
+check('fast score saved as waiting, best kept', ok and r.get('wpm')==80 and (r.get('pending') or {}).get('wpm')==250, out)
+check('others see only the checked best', [(x.get('wpm'), 'pending' in x) for x in mine_of(KHAL,'fast')]==[(80, False)], mine_of(KHAL,'fast'))
+check('admin sees the waiting score', [(x.get('pending') or {}).get('wpm') for x in mine_of(ADMIN,'fast')]==[250])
+ok,out = save(FAST,'typing',{'wpm':200,'acc':99,'raw':201})
+check('a slower fast score keeps the waiting one', ok and json.loads(out)['pending']['wpm']==250, out)
+ok,out = save(FAST,'typing',{'wpm':100,'acc':98,'raw':102})
+check('a normal best still saves while one waits', ok and json.loads(out)['wpm']==100 and json.loads(out)['pending']['wpm']==250, out)
+check('student cannot approve a score', not save(FIWA,'typing',{'id':fid,'review':'approve'})[0])
+check('owner cannot approve own score', not save(FAST,'typing',{'id':fid,'review':'approve'})[0])
+check('Tribunee cannot approve a score', not save(KHAL,'typing',{'id':fid,'review':'approve'})[0])
+ok,out = save(ADMIN,'typing',{'id':fid,'review':'reject'})
+check('admin turns down a fast score, best stays', ok and json.loads(out).get('wpm')==100 and 'pending' not in json.loads(out), out)
+check('turning down keeps the owner', [x.get('email') for x in lst(FAST,'typing') if x.get('name')=='fast']==[FAST])
+save(FAST,'typing',{'wpm':180,'acc':99,'raw':182})
+ok,out = save(ADMIN,'typing',{'id':fid,'review':'approve'})
+check('admin approves a fast score', ok and json.loads(out).get('wpm')==180 and json.loads(out).get('verified') is True, out)
+check('approved score on the board for everyone', [x.get('wpm') for x in mine_of(KHAL,'fast')]==[180])
+check('nothing left to check', not save(ADMIN,'typing',{'id':fid,'review':'approve'})[0])
+check('browser cannot mark its own score checked', save(FIWA,'typing',{'wpm':170,'acc':99,'raw':171,'verified':True})[0]
+      and mine_of(KHAL,'student')==[])
+ok,out = save('new@fiwa.sch.id','typing',{'wpm':240,'acc':100,'raw':240})
+check('a first score that waits is hidden from others', ok and mine_of(KHAL,'new')==[], mine_of(KHAL,'new'))
+# Scores over 150 saved before the check (no "verified") count as waiting.
 raw("""insert into public.fitr_records(coll,id,owner,data) values
- ('allowlist','al-sup','principal@fiwa.sch.id','{"supervisor":true,"admin":true,"title":"Principal","name":"Ustadz Zul"}')""")
+ ('typing','typ-' || substr(md5('old@fiwa.sch.id'), 1, 16),'old@fiwa.sch.id','{"name":"old","wpm":250,"acc":100,"raw":250,"seconds":30}')""")
+check('old unchecked 250 hidden from the board', mine_of(KHAL,'old')==[])
+check('old unchecked 250 waits for admins', [(x.get('wpm'), (x.get('pending') or {}).get('wpm')) for x in mine_of(ADMIN,'old')]==[(None, 250)])
+ok,out = save('old@fiwa.sch.id','typing',{'wpm':60,'acc':95,'raw':63})
+check('a real score replaces an old unchecked 250', ok and json.loads(out).get('wpm')==60, out)
+ok,out = save(ADMIN,'typing',{'id':[x['id'] for x in mine_of(ADMIN,'old')][0],'review':'reject'})
+check('turning down the old 250 keeps the real score', ok and json.loads(out).get('wpm')==60 and 'pending' not in json.loads(out), out)
+
+# Supervisors (Nov 2026): the Mudir, the CAE, the advisor
+SUP='demo.mudir@fiwa.sch.id'
+raw("""insert into public.fitr_records(coll,id,owner,data) values
+ ('allowlist','al-sup','demo.mudir@fiwa.sch.id','{"supervisor":true,"admin":true,"title":"Mudir","name":"Ustadz Zul"}')""")
 ok,out = q(SUP,"select public.fitr_is_tribunee()::text || ',' || public.fitr_is_admin()::text || ',' || public.fitr_is_supervisor()::text || ',' || public.fitr_title()")
-check('supervisor is neither Tribunee nor admin, even with admin set', out=='false,false,true,Principal', out)
+check('supervisor is neither Tribunee nor admin, even with admin set', out=='false,false,true,Mudir', out)
 ok,out = q(KHAL,"select public.fitr_is_supervisor()::text || ',' || public.fitr_title()")
 check('a Tribunee is not a supervisor', out=='false,', out)
 ok,out = q(ADMIN,"select public.fitr_title()")
@@ -262,13 +315,13 @@ check('supervisor does not see the sender\'s email', all('submitterEmail' not in
 check('guest cannot write in the chat', not save(GUEST,'chat',{'body':'hi'})[0])
 check('public user cannot write in the chat', not save(PUB,'chat',{'body':'hi'})[0])
 check('FIWA non-Tribunee cannot write in the chat', not save(FIWA,'chat',{'body':'hi'})[0])
-ok,out = save(KHAL,'chat',{'body':'Layout is done','author':'Fake Name','title':'Principal','supervisor':True})
+ok,out = save(KHAL,'chat',{'body':'Layout is done','author':'Fake Name','title':'Mudir','supervisor':True})
 m1 = json.loads(out) if ok else {}
 check('Tribunee writes in the chat', ok, out)
 check('chat name and role come from the account', m1.get('author')=='Khalifah' and m1.get('title')=='' and m1.get('supervisor') is False, m1)
 ok,out = save(SUP,'chat',{'body':'Please keep it polite.'})
 m2 = json.loads(out) if ok else {}
-check('supervisor writes in the chat with their title', ok and m2.get('title')=='Principal' and m2.get('author')=='Ustadz Zul', out)
+check('supervisor writes in the chat with their title', ok and m2.get('title')=='Mudir' and m2.get('author')=='Ustadz Zul', out)
 check('empty message refused', not save(KHAL,'chat',{'body':'   '})[0])
 check('overlong message refused', not save(KHAL,'chat',{'body':'x'*1001})[0])
 check('guest cannot read the chat', lst(GUEST,'chat')==[])
@@ -281,7 +334,7 @@ check('messages cannot be edited', not save(KHAL,'chat',{**m1,'body':'changed'})
 check('Tribunee cannot remove someone else\'s message', not save(KHAL,'chat',{**m2,'removed':True})[0])
 check('nobody hard-deletes a chat message', not rm(ADMIN,'chat',m1['id'])[0] and not rm(SUP,'chat',m1['id'])[0])
 ok,out = save(SUP,'chat',{**m1,'removed':True})
-check('supervisor removes a message', ok and json.loads(out).get('removed') is True and json.loads(out).get('removedTitle')=='Principal', out)
+check('supervisor removes a message', ok and json.loads(out).get('removed') is True and json.loads(out).get('removedTitle')=='Mudir', out)
 k = [m for m in lst(KHAL,'chat') if m['id']==m1['id']][0]
 check('Tribunees see only that it was removed', k.get('removed') is True and 'body' not in k, k)
 sv = [m for m in lst(SUP,'chat') if m['id']==m1['id']][0]
@@ -307,5 +360,115 @@ check('supervisor sees every entry', seen(SUP)==['everyone','fiwa','staff','trib
 check('admin sees every entry', seen(ADMIN)==['everyone','fiwa','staff','tribunees'], seen(ADMIN))
 check('Tribunee cannot delete an entry', not rm(KHAL,'changes','chg-fiwa')[0])
 check('admin deletes an entry', rm(ADMIN,'changes','chg-fiwa')[0])
+
+# Feedback spam (Dec 2026): a 4th note or addition within a minute blocks
+# the sender from Feedback & Corrections for a day.
+SPAM='spammer@fiwa.sch.id'
+def note(who):
+    ok,out = save(who,'cases',{'kind':'tip','status':'received'})
+    if not ok: return False, out
+    c = json.loads(out)
+    if c.get('blocked'): return False, 'blocked'
+    return save(who,'casemsgs',{'caseId':c['id'],'body':'hi','side':'reader'})
+check('three notes in a minute are fine', all(note(SPAM)[0] for _ in range(3)))
+ok,out = note(SPAM)
+check('a fourth note in a minute is refused', not ok and out=='blocked', out)
+ok,out = note(SPAM)
+check('then the sender is blocked for a day', not ok and 'too many notes' in out, out)
+ok,out = q(SPAM,"select (public.fitr_access() ->> 'notesBlockedUntil')::bigint > (extract(epoch from now() + interval '23 hours') * 1000)::bigint")
+check('the block lasts a day', ok and out=='t', out)
+check('a blocked sender cannot add to an open note', not save(SPAM,'casemsgs',{'caseId':[c for c in lst(SPAM,'cases')][0]['id'],'body':'x','side':'reader'})[0])
+check('other people can still send notes', note(FIWA)[0])
+check('admins are not limited', all(save(ADMIN,'cases',{'kind':'tip'})[0] for _ in range(5)))
+check('a sender cannot lift their own block', not rm(SPAM,'blocks','blk-x')[0] or len([b for b in lst(ADMIN,'blocks')])==1)
+blk = [b for b in lst(ADMIN,'blocks')]
+check('admins see who is blocked', len(blk)==1 and blk[0].get('email')==SPAM, blk)
+check('a student cannot see the blocks', lst(FIWA,'blocks')==[] )
+check('admin lifts a block', rm(ADMIN,'blocks',blk[0]['id'])[0] and q(SPAM,"select public.fitr_access() ->> 'notesBlockedUntil'")[1]=='')
+
+# Security round 3: made-up ids and notes without messages still count.
+SP2='spammer2@fiwa.sch.id'
+def idnote(who, i):
+    ok,out = save(who,'cases',{'id':f'case-mine-{i}','kind':'tip'})
+    if not ok: return False, out
+    return (False,'blocked') if json.loads(out).get('blocked') else (True, out)
+res = [idnote(SP2, i) for i in range(5)]
+check('notes with made-up ids still hit the limit', [r[0] for r in res]==[True,True,True,False,False], res)
+ok,out = res[0]
+check('a new note never keeps a made-up id', ok and json.loads(out)['id']!='case-mine-0', out)
+check('an edition must be a number', not save(KHAL,'drafts',{'id':'draft-khal-ed','fields':{},'edition':'"><img src=x onerror=alert(1)>'})[0])
+check('a numeric edition is fine', save(ADMIN,'corrections',{'edition':6,'note':'x'})[0])
+
+# Security round 1 (Dec 2026)
+check('an id that could break out into script is refused', not save(KHAL,'drafts',{'id':"x');alert(1)//",'fields':{}})[0])
+check('a picture link with quotes is refused', not save(KHAL,'threads',{'body':'hi','photo':'x" onerror="alert(1)','category':'general'})[0])
+check('a picture link to another site by // is refused', not save(KHAL,'threads',{'body':'hi','photo':'//evil.example/x.png','category':'general'})[0])
+check('a storage picture link is fine', save(KHAL,'threads',{'body':'hi','photo':'https://abc.supabase.co/storage/v1/object/public/media/a.jpg','category':'general'})[0])
+check('nested picture links are checked too', not save(KHAL,'drafts',{'id':'draft-khal-x','fields':{'coverImage':"');}<script>"}})[0])
+ok,out = save(KHAL,'threads',{'body':'hello','category':'general','author':'Ammar'})
+check('forum post name comes from the account', ok and json.loads(out).get('author')=='Khalifah', out)
+ok,out = save(FIWA,'cases',{'kind':'tip','ref':'FTR-ADMN'})
+check('note reference made by the database', ok and json.loads(out).get('ref','').startswith('FTR-') and json.loads(out)['ref']!='FTR-ADMN', out)
+check('an oversized record is refused', not save(FIWA,'cases',{'kind':'tip','junk':'x'*30000})[0])
+check('a note over 3000 characters is refused', not save(FIWA,'casemsgs',{'caseId':json.loads(out)['id'],'body':'x'*3001,'side':'reader'})[0])
+
+# Typing results must come from real typing (Dec 2026)
+KEYS='keys@fiwa.sch.id'
+good = {'n': 250, 'bad': 0, 'span': 29800, 'cv': 0.45, 'fast': 2}
+check('a person-like result saves', save(KEYS,'typing',{'wpm':90,'acc':97,'raw':95,'ks':good})[0])
+check('a result with no keys is refused', not save(KEYS,'typing',{'wpm':95,'acc':97,'raw':96,'_raw':True})[0])
+for name, ks in [('keys from a script (not a real keyboard)', dict(good, bad=3)),
+                 ('too few keys for the score', dict(good, n=100)),
+                 ('a test shorter than 20 seconds', dict(good, span=9000)),
+                 ('perfectly even key gaps (a bot)', dict(good, cv=0.02)),
+                 ('mostly instant key gaps (a bot)', dict(good, fast=120)),
+                 ('keys that are not numbers', dict(good, n='lots'))]:
+    check(f'refused: {name}', not save(KEYS,'typing',{'wpm':96,'acc':97,'raw':97,'ks':ks})[0])
+raw(f"update public.fitr_records set data = data - 'lastAt' where coll='typing' and owner='{KEYS}'")
+check('first result of a test saves', save(KEYS,'typing',{'wpm':97,'acc':97,'raw':98,'ks':good,'_raw':True})[0])
+check('a second result within 25 seconds is refused', not save(KEYS,'typing',{'wpm':99,'acc':97,'raw':100,'ks':good,'_raw':True})[0])
+
+# Alpha gate and opening hours (Dec 2026)
+TESTER='tester@fiwa.sch.id'
+def qt(who, sql, at):
+    role = 'anon' if who is None else 'authenticated'
+    claims = json.dumps({'email': who} if who else {})
+    full = (f"begin; set local role {role}; select set_config('request.jwt.claims', '{claims}', true); "
+            f"select set_config('fitr.test_now', '{at}', true); {sql}; commit;")
+    r = subprocess.run(DB+['-c',full],capture_output=True,text=True)
+    if r.returncode: return False, r.stderr.strip().split('\n')[0].replace('ERROR:  ','')
+    return True, '\n'.join(r.stdout.strip().split('\n')[2:])
+def gate(who, at='2026-12-07 09:45'): return qt(who, "select public.fitr_gate()", at)[1]
+def count(who, coll, at='2026-12-07 09:45'):
+    ok,out = qt(who, f"select count(*) from public.fitr_list('{coll}')", at); return int(out) if ok else out
+raw("""update public.fitr_records set data='{"gate":"readers","hours":true}' where coll='settings' and id='site'""")
+check('student cannot add themselves to the alpha list', not save(FIWA,'readers',{'email':FIWA})[0])
+check('Tribunee cannot add readers', not save(KHAL,'readers',{'email':TESTER})[0])
+check('admin adds an alpha tester', save(ADMIN,'readers',{'email':TESTER})[0])
+check('readers need a FIWA email', not save(ADMIN,'readers',{'email':'x@gmail.com'})[0])
+check('only admins see the alpha list', lst(KHAL,'readers')==[] and len(lst(ADMIN,'readers'))==1)
+check('student not on the list is kept out', gate(FIWA)=='alpha' and count(FIWA,'articles')==0)
+check('guest is kept out during alpha', gate(GUEST)=='alpha' and count(GUEST,'tribunees')==0)
+check('public account is kept out during alpha', gate(PUB)=='alpha')
+check('kept-out student cannot write', not qt(FIWA, "select public.fitr_save('cases', '{\"kind\":\"tip\"}'::jsonb)", '2026-12-07 09:45')[0])
+check('alpha tester gets in during hours', gate(TESTER)=='' and count(TESTER,'tribunees')>0)
+check('Tribunee gets in during hours', gate(KHAL)=='')
+for at, open_ in [('2026-12-07 09:29','hours'),('2026-12-07 09:30',''),('2026-12-07 09:59',''),('2026-12-07 10:00','hours'),
+                  ('2026-12-07 12:30',''),('2026-12-07 14:09',''),('2026-12-07 14:10','hours'),('2026-12-07 15:30',''),
+                  ('2026-12-07 17:49',''),('2026-12-07 17:50','hours'),('2026-12-07 20:00',''),('2026-12-07 20:59',''),
+                  ('2026-12-07 21:00','hours'),('2026-12-07 03:00','hours')]:
+    check(f'hours at {at[-5:]}: {open_ or "open"}', gate(TESTER, at)==open_, gate(TESTER, at))
+check('Tribunee kept out after hours', gate(KHAL,'2026-12-07 22:00')=='hours' and count(KHAL,'tribunees','2026-12-07 22:00')==0)
+check('admin gets in after hours', gate(ADMIN,'2026-12-07 22:00')=='')
+check('supervisor gets in after hours', gate(SUP,'2026-12-07 22:00')=='')
+check('nobody can write after hours', not qt(TESTER, "select public.fitr_save('cases', '{\"kind\":\"tip\"}'::jsonb)", '2026-12-07 22:00')[0])
+check('nobody can delete after hours', not qt(KHAL, "select public.fitr_remove('drafts', 'nope')", '2026-12-07 22:00')[0])
+ok,out = qt(FIWA, "select public.fitr_access() ->> 'gate'", '2026-12-07 22:00')
+check('the closed screen is told why', ok and out=='alpha', out)
+check('student cannot open the site with a settings change', not save(FIWA,'settings',{'id':'site','gate':'open','hours':False})[0])
+check('Tribunee cannot change opening hours', not save(KHAL,'settings',{'id':'site','gate':'open','hours':False})[0])
+check('admin opens the site to everyone', qt(ADMIN, "select public.fitr_save('settings', '{\"id\":\"site\",\"gate\":\"open\",\"hours\":true}'::jsonb)", '2026-12-07 22:00')[0]
+      and gate(FIWA)=='' and gate(FIWA,'2026-12-07 22:00')=='hours')
+raw("""update public.fitr_records set data='{"gate":"open","hours":false}' where coll='settings' and id='site'""")
 
 print(f'\n{fails} failed'); sys.exit(1 if fails else 0)

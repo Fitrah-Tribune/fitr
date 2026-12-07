@@ -1,0 +1,71 @@
+/**
+ * The screen shown instead of the page when someone may not use the site
+ * right now (Dec 2026):
+ *   'alpha': during alpha testing only Tribunees, supervisors, admins and
+ *            the alpha testers get in;
+ *   'hours': outside FIWA's device hours (OPEN_HOURS in the engine).
+ * The database enforces both (fitr_gate in supabase/schema.sql); this
+ * screen only explains it.
+ */
+const fmt = (hhmm) => {
+  const [h, m] = hhmm.split(':').map(Number)
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+
+function nextOpening(now, hours) {
+  const t = (now || '').slice(11, 16)
+  const next = hours.find(([a]) => a > t)
+  return next ? { at: next[0], tomorrow: false } : { at: hours[0][0], tomorrow: true }
+}
+
+export default function Closed({ access }) {
+  const F = window.FITR
+  const hours = F.OPEN_HOURS || []
+  if (access.gate === 'alpha') {
+    return (
+      <section className="closed-screen">
+        <div className="closed-kicker">Alpha testing</div>
+        <h2 className="closed-title">Fitrah Tribune is being tested</h2>
+        <p className="closed-text">
+          For now, only Tribunees and our alpha testers can open the website.
+          It opens to the rest of FIWA soon, in shaa Allah.
+        </p>
+        {access.signedIn ? (
+          <p className="closed-who">
+            You’re signed in as <b>{F.Auth.current().email}</b>, which isn’t on the testers’ list.
+            <button className="btn-ghost" onClick={() => F.SignIn.signOut()}>Sign out</button>
+          </p>
+        ) : (
+          <p className="closed-who">
+            Are you a tester? <button className="btn-navy" onClick={() => F.SignIn.open()}>Sign in</button>
+          </p>
+        )}
+      </section>
+    )
+  }
+  const next = nextOpening(access.now, hours)
+  const t = (access.now || '').slice(11, 16)
+  return (
+    <section className="closed-screen">
+      <div className="closed-kicker">Closed for now</div>
+      <h2 className="closed-title">The Tribune is closed right now</h2>
+      <p className="closed-text">
+        Fitrah Tribune opens at set times each day, following FIWA’s rules for devices.
+        Come back {next.tomorrow ? 'tomorrow at' : 'at'} <b>{fmt(next.at)}</b>.
+      </p>
+      <ul className="closed-hours" aria-label="Opening hours">
+        {hours.map(([a, b]) => {
+          const isNext = a === next.at
+          const past = !next.tomorrow && b <= t
+          return (
+            <li key={a} className={(isNext ? 'next' : '') + (past ? ' past' : '')}>
+              <span>{fmt(a)} – {fmt(b)}</span>
+              {isNext && <em>{next.tomorrow ? 'Tomorrow' : 'Next'}</em>}
+            </li>
+          )
+        })}
+      </ul>
+      <p className="closed-foot">Times are Western Indonesia Time (WIB).</p>
+    </section>
+  )
+}

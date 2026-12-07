@@ -213,7 +213,7 @@ forum, feedback, corrections, or profiles must keep all of them. Enforce them
 Tribunee and admin come from the `allowlist` collection
 (`Auth.isTribunee()`, `Auth.isAdmin()`). Admins: Ammar, Aldebaraan, Fathan.
 
-**Supervisors (decided by Ammar, Nov 2026):** the Principal, the CAE and
+**Supervisors (decided by Ammar, Nov 2026):** the Mudir, the CAE and
 the advisor. An allowlist entry with `supervisor: true`, a `title` (their
 named role, shown beside their name) and a `name`. They read everything
 the team reads (the forum, the editors' inbox, the Newsroom chat, every
@@ -239,6 +239,37 @@ News stories an editor made Public, and the corrections to those stories.
 - Not yet covered: photos in articles are in the public `media` bucket,
   reachable by anyone who has the link.
 
+**Alpha list (Ammar, Dec 2026)**
+- During alpha only Tribunees, supervisors, admins and the accounts on the
+  admin-only `readers` list can use the site; everyone else (guests too)
+  sees the "being tested" screen. The list's emails live only in the
+  database (`alpha-testers.sql` in the project files), never in the repo.
+- Opening hours are OFF (Ammar, 7 Dec 2026: the school controls device
+  times). The switch stays: with `hours: true` the site opens only
+  09:30–10:00, 12:30–14:10, 15:30–17:50 and 20:00–21:00 Jakarta time, and
+  everyone but supervisors and admins sees the closed screen outside them
+  (`components/Closed.jsx`).
+- Both are switches in `settings/site` (`gate`: readers|open, `hours`),
+  enforced in the database (`fitr_gate()`, checked by every read, write
+  and the editions files). No record = alpha list, hours off.
+
+**Security (Dec 2026 review)**
+- Record ids must be plain (`[A-Za-z0-9_.@-]`), picture links must be plain
+  links to our storage, site paths or inline images (`safeUrl()` in the
+  engine, checked again in `fitr_save`), and records have size limits.
+  Never write a stored value into HTML without `escapeHtml`/`safeUrl`.
+- Names on forum posts and note references (FTR-7KQ2) are set by the
+  database, never the browser.
+- Story, post and bio HTML goes through `cleanRichHTML()`: only listed
+  style properties (nothing that positions an element), no backslashes in
+  styles, only the editor's classes (`rte-*`, `drop-cap`), pictures only
+  from the site or its own `media` storage, and `rel="noopener noreferrer"`
+  on outside links.
+- The Edition 5 demo stories (`src/lib/demo-articles.js`) are only built
+  into a demo build (no Supabase keys); on the real site they come from the
+  database, behind its rules.
+- New feedback notes and messages always get their id from the database.
+
 **Forum (a feed, not a discussion board)**
 - Only Tribunees can post. Only FIWA accounts read it.
 - **Announcement** posts: admins only. **General** posts: any Tribunee.
@@ -249,6 +280,9 @@ News stories an editor made Public, and the corrections to those stories.
 **Feedback & Corrections (private tickets)**
 - Any signed-in user can send a note (a mistake, a news tip, a question,
   or other feedback) and gets a ref like `FTR-7KQ2`.
+- More than three notes (or additions) within a minute pauses Feedback &
+  Corrections for that account for a day (a `blocks` record; admins are
+  exempt and can lift it).
 - Each note is a small chat between its sender and the editors. A sender
   sees only their own notes and can add to them while they are open.
 - All Tribunees can **read** the editors' inbox. Only **admins** can reply,
@@ -275,8 +309,20 @@ News stories an editor made Public, and the corrections to those stories.
 - One score per person: their best 30-second result. The name shown comes
   from the roster or the Google account, never from the browser.
 - Impossible scores (over 250 WPM) are refused. Only admins remove scores.
+- Scores over 150 WPM wait for an admin's check before they go on the
+  board (Ammar, Dec 2026, after fake 250s: the browser reports the score,
+  so it can be faked). The record keeps the checked best plus a `pending`
+  score that only its owner and the admins see; an admin approves or turns
+  it down from the leaderboard. Old unchecked scores over 150 count as
+  waiting. The database decides this (`fitr_typing_best`/`_pending`).
+- Each result carries the keys behind it (`fitr-skin.js` counts them):
+  the database refuses results with keys not from a real keyboard, too
+  few keys for the score, a test under 20 seconds, robot-even key gaps, or
+  two results within 25 seconds (`fitr_typing_keys_ok`).
 - Only Monkeytype's "time 30, English" results count; other modes are
   shown but not saved.
+- The speed unit is fixed to wpm (`fitr-skin.js`) and its setting hidden; a
+  result in another unit (cpm showed 50 wpm as 250) is not saved.
 
 **Newsroom chat** (`chat`)
 - Only Tribunees and supervisors read or write it. The name and named role
@@ -285,9 +331,7 @@ News stories an editor made Public, and the corrections to those stories.
   supervisors and admins can remove any. A removed message stays on
   record: supervisors and admins still see what it said, everyone else
   sees only "Message removed by …".
-- Opening hours (for the chat and the whole site, following the school's
-  rules) are planned but not set yet (Ammar, Nov 2026: after talking to
-  the Principal).
+- No opening hours of its own (the school controls device times).
 
 **Change log** (`changes`): admins write entries, each for one audience:
 everyone, FIWA accounts, Tribunees, or supervisors & admins. Each rank

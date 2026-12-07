@@ -1,0 +1,8 @@
+# Cloudflare Pages response headers (Dec 2026, security review).
+# Stop other sites from framing the Tribune (clickjacking); the typing
+# test's frame is on our own site, so 'self' is allowed.
+/*
+  X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: frame-ancestors 'self'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

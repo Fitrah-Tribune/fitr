@@ -16,4 +16,12 @@ const client = url && key
   : null
 
 console.info(client ? '[FITR] Using Supabase' : '[FITR] Demo mode: no Supabase keys in this build')
-window.__fitrBackend?.(client)
+// The Edition 5 stories for the in-browser demo. Only a build without
+// Supabase includes them: the site's own copies are in the database, where
+// the rules keep Internal News for FIWA accounts and the gate applies
+// (security review, Dec 2026: a public file let anyone read them).
+if (!import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_ANON_KEY) {
+  import('./demo-articles.js').finally(() => window.__fitrBackend?.(client))
+} else {
+  window.__fitrBackend?.(client)
+}

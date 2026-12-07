@@ -1,13 +1,11 @@
 /* =====================================================================
-   PLACEHOLDER ARTICLES — Edition 5 (21 October 2026)
+   EDITION 5 ARTICLES (21 October 2026)
    ─────────────────────────────────────────────────────────────────────
-   A few real Edition 5 stories, copied from the printed paper with their
-   photos (public/demo/edition-5/), so the site has something to show
-   while it is being built. The engine seeds them once into a browser
+   The Edition 5 stories, copied from the printed paper with their photos
+   (public/demo/edition-5/). They stay on the site as real articles
+   (Ammar, 2 Dec 2026). On Supabase they come from seed-content.sql; this
+   file is for the in-browser demo, which seeds them once into a browser
    whose article list is empty (see seedDemoArticles in fitr-engine.js).
-
-   Before launch: delete this file, its <script> tag in index.html, and
-   the public/demo/ folder.
    ===================================================================== */
 
 window.FITR_DEMO_ARTICLES = [
@@ -134,13 +132,9 @@ window.FITR_DEMO_ARTICLES = [
 /* =====================================================================
    MORE EDITION 5 STORIES — so every category has at least one
    ─────────────────────────────────────────────────────────────────────
-   The rest of Edition 5, copied from the printed paper. Where the PDF's
-   columns made the text hard to recover, the story stops with a note
-   pointing to the paper. tabLabel files a story under a category.
-   Delete with the rest of this file before launch.
+   The rest of Edition 5, copied from the printed paper in full.
+   tabLabel files a story under a category.
    ===================================================================== */
-
-const ED5_MORE = '<p><i>[Placeholder: the full story is in Edition 5.]</i></p>';
 
 window.FITR_DEMO_PLACEHOLDERS = [
   {
@@ -219,11 +213,27 @@ window.FITR_DEMO_PLACEHOLDERS = [
     body: `
 <p>On October 10th 2026, the Zaidi sect-influenced paramilitary group of the Houthis from Yemen launched an attack considered as the deadliest attack on Saudi Arabia in more than a decade. Targeting Riyadh's King Khalid International Airport, the attack cost at least 12 lives and wounded more than 300 innocent people.</p>
 <p>This attack adds to the series of uprising movements by the Houthis during the 2026 Iran war. The Houthis, long part of Iran's "Axis of Resistance", officially entered the war on the 28th of March 2026, rallying alongside Iran against its opponents: the U.S., Israel, its allies in the West, and Saudi Arabia. However, this is just the tip of the iceberg. Their history of rebellion against the West and the Sunni understanding of the Wahhabi dates way back, decades ago.</p>
+<h3>Who are the Houthis?</h3>
+<p>The Houthis aren't just some random rebels trying to mess with the government. All their actions, movements, and beliefs are based on one ideology: <b>Zaidiyyah</b>, a branch of the <b>Shi'a</b>, which Ahlus Sunnah regard as misguided. The Zaidiyyah take Zayd ibn Ali as their fifth imam, a man who led a famous armed rebellion against the Umayyad dynasty in 740 CE. His rebellion keeps fueling the spirit of rebellion among his followers until now.</p>
+<p>Furthermore, the Houthis, just like other branches of the Shi'a, have shown hostility and dispute towards the sunnis, most clearly towards the Salafis of Dammaj in Sa'dah, whom they besieged and forced out in 2014. This is rooted in their belief that the leadership of the Muslim community should be in the hands of Prophet Muhammad (sallallahu 'alaihi wa sallam)'s descendants through 'Ali and Fatimah, from both Hasan's and Husayn's lines. Because of this belief, they hold that 'Ali was more deserving of leadership than Abu Bakar, Umar ibn Khattab, and Utsman ibn Affan, and that rising up against rulers outside this line is a duty, resulting in many rebellions throughout Islamic history.</p>
+<h3>A Two Decade Bloodbath</h3>
+<p>This fuel of rebellion and deep hatred towards western cultures and the Saudi-backed Sunni development in Yemen is what drives the Houthis in their 2-decade-long bloodbath, starting from rebellion against the Yemeni government in 2004, the takeover of the Yemeni Capital Sana’a on 2014, and the fight against Saudi's "Operation Decisive Storm", on March of 2015.</p>
+<p>Peace treaties and agreements has been made with them throughout the years, such as The Stockholm Agreement (2018), and the UN-brokered truce (2022), but unfortunately, these agreements shattered after a short period of time due to mutual distrust on both sides.</p>
+<h3>Timeline Of Events</h3>
+<ul>
+<li><b>2004:</b> Rebellions against Yemeni Goverment</li>
+<li><b>Sept 2014:</b> Takeover of Sana’a, Yemen’s Capital by Houthis</li>
+<li><b>Mar 2015:</b> Saudi-led “Operation Decisive Storm”</li>
+<li><b>Dec 2018:</b> Stockholm Agreement</li>
+<li><b>Apr 2022:</b> UN-brokered Truce</li>
+<li><b>28 Mar 2026:</b> Houthis Enter Iran War</li>
+<li><b>10 Oct 2026:</b> Riyadh Airport Strikes</li>
+</ul>
 <h3>What Should We Do?</h3>
-<p>To put it simply; The Most Important Thing We Can Do is Pray. Pray for our brothers and sisters in Yemen and Saudi who got hit by the attacks, and pray for the Houthi Shi’a to get Hidayah.</p>
+<p>To put it simply; <b>The Most Important Thing We Can Do is Pray.</b> Pray for our brothers and sisters in Yemen and Saudi who got hit by the attacks, and pray for the Houthi Shi’a to get Hidayah.</p>
+<p>We should not call out the countries leaders to criticize them, and we should also <b>Shield ourselves from Syubhats that can lead us to becoming like them.</b> Because if your Iman is too weak, then you fall into the misconceptions that have made them. May Allah subhanahu wa ta'ala end this conflict to create a more suitable future for next generations to come.</p>
 <p><i>*Photo of the Attack on Riyadh’s King Khalid International Airport, on a Smartphone.</i></p>
 <p><i>Source: Al Jazeera, PBS, TIME</i></p>
-${ED5_MORE}
 `
   },
   {
@@ -246,7 +256,12 @@ ${ED5_MORE}
 <h3>Economic Sciences, 12th of October: Robert E. Hall &amp; Michael Woodford</h3>
 <p><i>“For microeconomic foundations of macroeconomic stabilisation”</i></p>
 <p>Hall is a professor at Stanford University, and Woodford at Columbia University. Instead of relying purely on historical statistical correlations between broad variables, Hall and Woodford built macroeconomic models directly on microeconomic foundations. They demonstrated that when central banks and governments clearly communicate their future policy intentions, they can actively shape public expectations and steer the economy. Central banks and finance ministries worldwide use these models to design better-timer monetary and fiscal policies. The models have proved vital in helping the global economy navigate major modern disruptions, including financial crises, the COVID-19 pandemic fallout, and subsequent energy shocks.</p>
-<p><i>[Placeholder: Peace (Navi Pillay) and Literature (Anne Carson) are on page 11 of Edition 5.]</i></p>
+<h3>Peace, 9th of October: Navi Pillay</h3>
+<p><i>"For her efforts to promote peace and international law."</i></p>
+<p>The Nobel peace prize this year was awarded to a former United Nations Human Rights chief and International Criminal Court, Navi Pillay, who is also a jurist and a lawyer from South Africa. Pillay honored her lifetime of work in global justice and human rights. At wit, Pillay, as a judge and president of the International Criminal Tribunal For Rwanda, heleped to establish frameworks against genocide and humanity issues in Rwanda. Also her contribution to promote international peace solutions to the Israeli-Palestine conflict, from 2021 unto 2025, Pillay chaired a UN commision that investigated violations in Israel, saying that Israel committed genocidal acts in Gaza. Assuredly, Israeli prime minister Benjamin Netanyahu and President of the US Donald Trump strongly condemned Pillay’s statement. Pillay was accused of bias and blood false claims against Israel. While Israel’s foreign Ministry called the award a weaponisation of the prize.</p>
+<h3>Literature, 8th of October: Anne Carson</h3>
+<p><i>“for her bold and inventive oeuvre that, in playful dialogue with the classical tradition, has created new forms for contemporary literature”</i></p>
+<p>Carson, a Canadian poet, essayist, and classicist, is known for blending poetry, essays, and fiction. She is widely considered one of the most innovative and fearless writers in contemporary literature, celebrated for dissolving the boundaries between poetry, scholarly essay, and fiction. Carson has published more than 20 books. Her most impactful publish, amongst them is the “Autobiography of Red”, Carson’s breakout masterpiece. A novel written in verses that reimagines an ancient Greek myth about a red-winged monster. She wrote the book as a uniquely heartbreaking novel. The book was written in 1998. She has accumulated almost every major literary honor in the world, with its peak receiving the 2026 noble prize literature. Her unique writing style, rather than just treating poetry as a rigid form, she treats poem like a physical object or a drawing. Carson focuses heavily on the theme of loss, grief, and the bittersweetness nature of desire.</p>
 `
   },
   {
@@ -263,7 +278,18 @@ ${ED5_MORE}
 <p>In October 2026, the temperature of sea surface in the Pacific territory (Niño 3.4) surpassed 30.06°C, the first time in history to exceed the limit line of 30 degree celsius. The phenomenon is predicted to reach its peak in December 2026 with an anomalous temperature reaching up to +3.7°C above normal.</p>
 <p>The United Nations Children’s Fund (UNICEF) warns that this ‘Super El Niño’ threatens 347 million children in the whole globe for the risk of extreme multiple-at-once weather: extreme drought in several places and severe flash flood in several places.</p>
 <p><i>*Sea-surface temperature anomalies across the entire globe, 11th of October, 2026. The redder the colour, the warmer, and the bluer it is, the colder. The warm band along the equator is El Niño. Source: NOAA.</i></p>
-${ED5_MORE}
+<h3>Floods Across the World</h3>
+<p>Recently a massive tragedy at the Nepal-Tibet border caused by an ice chunk rockfall to the Lhende Khola river. This tragedy triggered a flash flood that claimed hundreds of souls and thousands of others were reported missing (Euronews).</p>
+<p>The United States of America is also imperiled and not free from the threat of the “Godzilla” flood. The US Has Started to brace for the upcoming most catastrophic winter. In California, the coastal flood warning that is usually never warned in September, now had been warned two times due to high waves that was caused by El Niño (theguardian.com).</p>
+<h3>Closer to Home</h3>
+<p>Forest fire and fires in the national park of Sembilang (Sumatera Selatan) have burnt more than 8.000 hectares of forest and the fire has started to get out of control even reaching the province of Jambi. Firefighters are having a hard time demolishing the fire through land because of the extreme atmosphere. And the weather modification technology becomes the only hope.</p>
+<p>Latest research from the University of Gadjah Mada shows that the extreme heat temperature in Indonesia has become not just a climate issue but a pressure to local economy where UMKM earnings has shown a decline up to 14% due to reduced productivity in agro or under the sun.</p>
+<blockquote>“Without Adaptation, droughts become hunger crises; storms become debt crises; and heatwaves become killers” — António Guterres, UN Secretary-General</blockquote>
+<h3>The Debates</h3>
+<p>In the sector of politics and science, world’s climate high ranking officials are having a deadlock. Members of the Intergovernmental Panel on Climate Change (IPCC) have not been on a consensus regarding the release date of the latest science report on climate change.</p>
+<p>Latest report from UNEP states that the exceeding of the limit of global warming 1.5°C now is almost unavoidable. Global narration now has shifted from how to prevent global warming, to how we can shorten the duration of overshoot (temperature overheat) so that the earth could cool and return to it’s original temperature.</p>
+<p>A portuguese politician and diplomat Antonio Guterees spoke on the 1.5°C limit target failure: “This summer’s scorching heat, raging wildfires and deadly floods area warning of what lies ahead. We must make the overshoot above 1.5°C degrees as small and short as possible. That demands an overshoot of ambition.”</p>
+<p>Guterees also criticise about people’s dependence on fossil fuels and gave an image on realistic aftermath of the extreme climate change: “Without adaptation, droughts become hunger crises; storms become debt crises; and heatwaves become killers”. He also started a global movement named AI Environmental Transparency Initiative due to AI data centers uses massive energy and an overwhelmingly large amount of water (news.un.org).</p>
 `
   },
   {

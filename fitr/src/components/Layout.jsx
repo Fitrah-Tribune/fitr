@@ -1,7 +1,8 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, Outlet } from 'react-router-dom'
 import Masthead from './Masthead'
 import Mark from './Mark'
+import Closed from './Closed'
 
 /**
  * Everything around the page: top band, editing banner, masthead, nav,
@@ -12,6 +13,23 @@ import Mark from './Mark'
  */
 export default function Layout() {
   useEffect(() => { window.FITR.mountChrome() }, [])
+
+  // Alpha list and opening hours (Dec 2026): asked again on sign-in or out
+  // and every minute, so the page closes (or opens) on time.
+  const [access, setAccess] = useState(null)
+  useEffect(() => {
+    let live = true
+    const check = () => window.FITR.ready
+      .then(() => window.FITR.Store.access())
+      .then(a => { if (live) setAccess(a) })
+      .catch(() => { if (live) setAccess({ gate: '' }) })
+    check()
+    const timer = setInterval(check, 60000)
+    window.addEventListener('fitr:user', check)
+    return () => { live = false; clearInterval(timer); window.removeEventListener('fitr:user', check) }
+  }, [])
+  const shut = !!(access && access.gate)
+  useEffect(() => { document.body.classList.toggle('site-closed', shut) }, [shut])
   const F = () => window.FITR
   const today = new Date().toLocaleDateString('en-GB', {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
@@ -42,7 +60,7 @@ export default function Layout() {
       </nav>
 
       <div className="page-shell">
-        <Outlet />
+        {shut ? <Closed access={access} /> : <Outlet />}
       </div>
 
       <footer className="tribune-footer">

@@ -7,6 +7,7 @@ them it falls back to the in-browser demo, where any password works.
 |---|---|
 | `schema.sql` | The table, the permission rules, the photo bucket and the private editions bucket. |
 | `seed-content.sql` | What the site shows today: 5 editions, the news categories, the Edition 5 articles, the front-page picks and the Tribunee roster. No emails. |
+| `alpha-testers.sql` | **Not in this repo.** The alpha testers' emails (the `readers` list) and the site switches (alpha list, opening hours). In the project files (`website/supabase/alpha-testers.sql`). Never commit it. |
 | `people.sql` | **Not in this repo.** The allowlist and each profile's email. It's in the project files (`website/supabase/people.sql`). Never commit it. |
 
 ## How it works
@@ -69,9 +70,11 @@ corrections to those stories. Internal News (always), the forum feed
 
 4. **Allow the site's addresses.** Go to Authentication, then URL
    Configuration.
-   - Set the Site URL to `https://fitrahtribune.pages.dev`, or the real
-     domain once there is one.
-   - Under Redirect URLs, add these three:
+   - Set the Site URL to `https://fitr.fiwa.sch.id` (the school address,
+     Dec 2026). Supabase sends people here when it doesn't recognise
+     where they came from, and students' Chromebooks block pages.dev.
+   - Under Redirect URLs, add these four:
+     - `https://fitr.fiwa.sch.id/**`
      - `https://fitrahtribune.pages.dev/**`
      - `https://*.fitrahtribune.pages.dev/**` (branch previews)
      - `http://localhost:5173/**` (`npm run dev`)
@@ -116,14 +119,14 @@ corrections to those stories. Internal News (always), the forum feed
   To make someone an admin, set `{"admin": true}`. To remove someone's
   access, delete their `allowlist` row in the Table Editor.
 
-- **Adding a supervisor** (the Principal, the CAE, the advisor): they get
+- **Adding a supervisor** (the Mudir, the CAE, the advisor): they get
   an allowlist row with `"supervisor": true`, their named role as `title`,
   and their name (they have no Tribunee profile):
 
   ```sql
   insert into public.fitr_records (coll, id, owner, data)
-  values ('allowlist', 'al-principal', 'their.email@fiwa.sch.id',
-          '{"supervisor": true, "title": "Principal", "name": "Their full name"}');
+  values ('allowlist', 'al-mudir', 'their.email@fiwa.sch.id',
+          '{"supervisor": true, "title": "Mudir", "name": "Their full name"}');
   ```
 
   A supervisor reads the forum, the editors' inbox, the Newsroom chat and
@@ -141,3 +144,8 @@ corrections to those stories. Internal News (always), the forum feed
 - **Previews share the database.** With the variables set for Preview, a
   branch preview reads and writes the real content, so test with care. A
   second Supabase project for previews is the fix if that becomes a problem.
+
+- **One-off fixes to existing content** go in `updates/`, one dated file
+  each, because `seed-content.sql` never overwrites rows that are already
+  there. Run each new file once in the SQL Editor; they are written so a
+  second run changes nothing.
