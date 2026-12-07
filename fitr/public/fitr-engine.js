@@ -222,6 +222,30 @@ const pickDriver = (window.FITR_BACKEND || Promise.resolve(null)).then(client =>
   supabaseDriver.client = client;
   return supabaseDriver;
 });
+/* Opening hours (Ammar, Dec 2026), Jakarta time. The database has the
+   same list (fitr_open_now in schema.sql); this one is for the screens. */
+const OPEN_HOURS = [['09:30', '10:00'], ['12:30', '14:10'], ['15:30', '17:50'], ['20:00', '21:00']];
+const jakartaNow = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 19);
+const openAt = (hhmm) => OPEN_HOURS.some(([a, b]) => hhmm >= a && hhmm < b);
+
+async function demoAccess() {
+  const d = localStorageDriver;
+  const settings = d._read('settings').find(x => x.id === 'site') || { gate: 'open', hours: false };
+  const u = await d.getCurrentUser();
+  const email = (u && u.email || '').toLowerCase();
+  const allow = d._read('allowlist').find(a => (a.email || '').toLowerCase() === email);
+  const staff = allow && (allow.admin || allow.supervisor);
+  const now = jakartaNow();
+  let gate = '';
+  if (!staff) {
+    const inList = allow || (email.endsWith('@fiwa.sch.id') && d._read('readers').some(r => (r.email || '').toLowerCase() === email));
+    if (settings.gate !== 'open' && !inList) gate = 'alpha';
+    else if (settings.hours !== false && !openAt(now.slice(11, 16))) gate = 'hours';
+  }
+  const block = d._read('blocks').find(b => (b.email || '').toLowerCase() === email && b.until > Date.now());
+  return { gate, signedIn: !!email, hoursOn: settings.hours !== false, now, notesBlockedUntil: block ? block.until : null };
+}
+
 const Store = {
   remote: false,
   async list(coll, filterFn) { return (await pickDriver).list(coll, filterFn); },
@@ -239,6 +263,15 @@ const Store = {
     return d.list(coll);
   },
   async isRemote()           { return (this.remote = (await pickDriver) === supabaseDriver); },
+  // May this person use the site right now? { gate: '' | 'alpha' | 'hours',
+  // signedIn, hoursOn, now (Jakarta time), notesBlockedUntil }. On Supabase
+  // the database decides (fitr_access); the demo works it out the same way
+  // but starts open to everyone at any hour.
+  async access() {
+    const d = await pickDriver;
+    if (d === supabaseDriver) return await d._rpc('fitr_access', {});
+    return demoAccess();
+  },
   // The demo has no private files, so a "private:" path gives nothing there.
   async fileUrl(path) {
     const d = await pickDriver;
@@ -376,6 +409,12 @@ const tribuneePhoto = (t) => (t && t.photo && t.showPhoto === true) ? t.photo : 
 const escapeHtml = (s) => String(s ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+/* A picture link safe to put in src="…" or url('…'): our storage, a path on
+   this site, or an inline image. Anything else (quotes, brackets, script)
+   comes back empty. The database refuses unsafe links too (schema.sql). */
+const SAFE_URL = /^(https?:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9\/._%~+=&?#,-]*|\/[A-Za-z0-9\/._%~+=&?#,-]*|data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+)$/;
+const safeUrl = (u) => (typeof u === 'string' && SAFE_URL.test(u)) ? escapeHtml(u) : '';
 
 const initials = (name) => name.split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase();
 
@@ -882,7 +921,7 @@ const Editor = {
             <div class="desk-byline" id="desk-byline"></div>
             <div class="cover-preview afp-preview desk-cover" id="cover-preview" style="aspect-ratio: ${articleState.coverAspect};">
               ${articleState.coverImage
-                ? `<img src="${articleState.coverImage}" alt="" /><button type="button" class="cover-clear" id="cover-clear">×</button>`
+                ? `<img src="${safeUrl(articleState.coverImage)}" alt="" /><button type="button" class="cover-clear" id="cover-clear">×</button>`
                 : emptyCover}
             </div>
             <input type="text" id="art-cover-caption" class="desk-caption" value="${escapeHtml(a.coverCaption || '')}" placeholder="Caption: what the photo shows, and who took it" />
@@ -1099,7 +1138,7 @@ const Editor = {
             file, articleState.coverFit, articleState.coverAspect, 1600, 0.85
           );
           articleState.coverImage = cropped;
-          previewEl.innerHTML = `<img src="${cropped}" alt="" /><button type="button" class="cover-clear" id="cover-clear">×</button>`;
+          previewEl.innerHTML = `<img src="${safeUrl(cropped)}" alt="" /><button type="button" class="cover-clear" id="cover-clear">×</button>`;
           // Re-bind clear button
           $('#cover-clear').onclick = (e2) => {
             e2.stopPropagation();
@@ -1420,7 +1459,7 @@ const Editor = {
 
     // If state already carries an image (edit mode), render it
     if (state.coverImage) {
-      previewEl.innerHTML = `<img src="${state.coverImage}" alt="" /><button type="button" class="cover-clear" id="ed-cover-clear">×</button>`;
+      previewEl.innerHTML = `<img src="${safeUrl(state.coverImage)}" alt="" /><button type="button" class="cover-clear" id="ed-cover-clear">×</button>`;
     }
 
     const bindClear = () => {
@@ -1447,7 +1486,7 @@ const Editor = {
             file, state.coverFit, state.coverAspect, 1200, 0.85
           );
           state.coverImage = cropped;
-          previewEl.innerHTML = `<img src="${cropped}" alt="" /><button type="button" class="cover-clear" id="ed-cover-clear">×</button>`;
+          previewEl.innerHTML = `<img src="${safeUrl(cropped)}" alt="" /><button type="button" class="cover-clear" id="ed-cover-clear">×</button>`;
           bindClear();
         } catch (err) {
           toast('Cover upload failed: ' + err.message, 'error');
@@ -1744,7 +1783,7 @@ const Editor = {
           <div style="display: flex; flex-direction: column; gap: 0.8rem; flex-shrink: 0;">
             <div class="tribunee-photo-picker ${tribuneeState.photo ? 'has-image' : ''}" id="tp-photo-picker" title="Add a photo (optional)">
               ${tribuneeState.photo
-                ? `<img src="${tribuneeState.photo}" alt="" /><button type="button" class="tp-clear" id="tp-photo-clear" title="Remove the photo">×</button>`
+                ? `<img src="${safeUrl(tribuneeState.photo)}" alt="" /><button type="button" class="tp-clear" id="tp-photo-clear" title="Remove the photo">×</button>`
                 : escapeHtml(initials(t.name || 'New'))}
             </div>
           </div>
@@ -1818,7 +1857,7 @@ const Editor = {
             const cropped = await compressImageWithFit(file, 'crop', 1, 400, 0.85);
             tribuneeState.photo = cropped;
             picker.classList.add('has-image');
-            picker.innerHTML = `<img src="${cropped}" alt="" /><button type="button" class="tp-clear" id="tp-photo-clear">×</button>`;
+            picker.innerHTML = `<img src="${safeUrl(cropped)}" alt="" /><button type="button" class="tp-clear" id="tp-photo-clear">×</button>`;
             $('#tp-photo-clear').onclick = (e2) => {
               e2.stopPropagation();
               tribuneeState.photo = null;
@@ -3474,7 +3513,7 @@ Pages.home = {
       const main = featArticles[0];
       const sides = featArticles.slice(1, 3);
       const coverStyle = (a) => a.coverImage
-        ? `style="background-image: url('${a.coverImage}'); background-size: cover; background-position: center;"`
+        ? `style="background-image: url('${safeUrl(a.coverImage)}'); background-size: cover; background-position: center;"`
         : '';
       const single = sides.length === 0 && !isEditing;
       fa.innerHTML = `
@@ -3522,7 +3561,7 @@ Pages.home = {
     } else {
       sa.innerHTML = `<div class="stories-grid">${others.map(a => `
         <article class="story-card" onclick="Pages.news.openArticle('${a.id}')">
-          ${a.coverImage ? `<div class="story-img" style="background-image: url('${a.coverImage}');"></div>` : ''}
+          ${a.coverImage ? `<div class="story-img" style="background-image: url('${safeUrl(a.coverImage)}');"></div>` : ''}
           <div class="story-cat">${escapeHtml(articleKicker(a))}</div>
           <h3 class="story-title">${escapeHtml(a.title)}</h3>
           <p class="story-deck">${escapeHtml(a.deck || '')}</p>
@@ -3896,14 +3935,14 @@ Pages.news = {
               ${a.deck ? `<p class="story-deck">${escapeHtml(a.deck)}</p>` : ''}
               <div class="story-meta">By <span class="author">${escapeHtml(a.author)}</span> · ${mins(a)} min read</div>
             </div>
-            ${a.coverImage ? `<img class="news-row-img" src="${a.coverImage}" alt="" />` : ''}
+            ${a.coverImage ? `<img class="news-row-img" src="${safeUrl(a.coverImage)}" alt="" />` : ''}
           </article>
         `).join('')}
       `).join('');
     } else {
       const newsCoverStyle = (a) => {
         const ar = parseAspect(a.coverAspect, 16/9);
-        return `style="background-image: url('${a.coverImage}'); background-size: cover; background-position: center; aspect-ratio: ${ar};"`;
+        return `style="background-image: url('${safeUrl(a.coverImage)}'); background-size: cover; background-position: center; aspect-ratio: ${ar};"`;
       };
       grid.innerHTML = `<div class="news-grid">${articles.map(a => `
         <article class="story-card" onclick="Pages.news.openArticle('${a.id}')">
@@ -3972,7 +4011,7 @@ Pages.article = {
     const names = (a.author || '').split(/\s*(?:&|,|\band\b)\s*/).filter(Boolean);
     const writers = names.map(n => ({ name: n, t: tribunees.find(t => norm(t.name) === norm(n)) }));
     const avatar = (w, cls) => tribuneePhoto(w.t)
-      ? `<span class="${cls}"><img src="${tribuneePhoto(w.t)}" alt="" /></span>`
+      ? `<span class="${cls}"><img src="${safeUrl(tribuneePhoto(w.t))}" alt="" /></span>`
       : `<span class="${cls}">${escapeHtml(initials(w.name))}</span>`;
     const nameLink = (w) => w.t
       ? `<a class="author" onclick="Router.go('tribunee/${w.t.id}')">${escapeHtml(w.name)}</a>`
@@ -4005,7 +4044,7 @@ Pages.article = {
         </div>
         ${a.coverImage ? `<figure class="article-cover-fig">
           <div class="article-cover" style="aspect-ratio: ${coverAspect};">
-            <img src="${a.coverImage}" alt="" />
+            <img src="${safeUrl(a.coverImage)}" alt="" />
           </div>
           ${a.coverCaption ? `<figcaption>${escapeHtml(a.coverCaption)}</figcaption>` : ''}
         </figure>` : ''}
@@ -4040,7 +4079,7 @@ Pages.article = {
             </div>
             <div class="ar-more-grid">${more.map(m => `
               <article class="ar-more-card" onclick="Router.go('article/${m.id}')">
-                ${m.coverImage ? `<div class="ar-more-img" style="background-image: url('${m.coverImage}')"></div>` : ''}
+                ${m.coverImage ? `<div class="ar-more-img" style="background-image: url('${safeUrl(m.coverImage)}')"></div>` : ''}
                 <div class="story-cat">${escapeHtml(articleKicker(m))}</div>
                 <h3>${escapeHtml(m.title)}</h3>
                 <div class="ar-date">${formatDate(m.createdAt)}</div>
@@ -4153,7 +4192,7 @@ Pages.tribunee = {
     root.innerHTML = `
       <div class="tribunee-profile">
         <div class="tp-portrait">
-          ${tribuneePhoto(t) ? `<img src="${tribuneePhoto(t)}" alt="${escapeHtml(t.name)}" />` : escapeHtml(initials(t.name))}
+          ${tribuneePhoto(t) ? `<img src="${safeUrl(tribuneePhoto(t))}" alt="${escapeHtml(t.name)}" />` : escapeHtml(initials(t.name))}
         </div>
         <div class="tp-content">
           <a class="tp-back" onclick="Router.go('about/tribunees')">← The Tribunees</a>
@@ -4694,7 +4733,7 @@ Pages.forum = {
                 ${menu}
               </div>
               <div class="fp-text">${legacyTitle}${renderArticleBody(p.body)}</div>
-              ${p.photo ? `<img class="fp-photo" src="${p.photo}" alt="" />` : ''}
+              ${p.photo ? `<img class="fp-photo" src="${safeUrl(p.photo)}" alt="" />` : ''}
               <div class="fp-actions">
                 <button type="button" onclick="Pages.forum.copyLink('${p.id}')">
                   ${Icons.link}
@@ -4720,7 +4759,7 @@ Pages.forum = {
   },
   _avatar(who) {
     return who.photo
-      ? `<span class="fp-avatar"><img src="${who.photo}" alt="" /></span>`
+      ? `<span class="fp-avatar"><img src="${safeUrl(who.photo)}" alt="" /></span>`
       : `<span class="fp-avatar" aria-hidden="true">${escapeHtml(initials(who.name))}</span>`;
   },
 
@@ -4760,7 +4799,7 @@ Pages.forum = {
     if (!box) return;
     box.innerHTML = this.state.photo ? `
       <div class="pb-photo">
-        <img src="${this.state.photo}" alt="" />
+        <img src="${safeUrl(this.state.photo)}" alt="" />
         <button type="button" aria-label="Remove photo" title="Remove photo" onclick="Pages.forum.removePhoto()">×</button>
       </div>` : '';
   },
@@ -4948,6 +4987,21 @@ Pages.corrections = {
 
   async render() {
     if (document.querySelector('#page-corrections.newsroom')) setTitle('Newsroom');
+    // Spam (Dec 2026): more than 3 notes in a minute closes Feedback &
+    // Corrections to that account for a day. The database enforces it.
+    const acc = await Store.access().catch(() => ({}));
+    if (acc.notesBlockedUntil && !(await Auth.isAdmin())) {
+      const until = new Date(acc.notesBlockedUntil).toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+      const area = $('#fc-submit-area');
+      if (area) area.innerHTML = `
+        <div class="fc-blocked">
+          <h3>Feedback is paused for your account</h3>
+          <p>You sent more than three notes in under a minute, so you can’t use Feedback &amp; Corrections for a day. You can write to the editors again on <b>${escapeHtml(until)}</b>.</p>
+          <p class="fc-blocked-note">If this was a mistake, tell a Tribunee in person.</p>
+        </div>`;
+      ['#fc-mycases-block', '#fc-inbox-block'].forEach(sel => { const b = $(sel); if (b) b.style.display = 'none'; });
+      return;
+    }
     await this.renderSubmit();
     await this.renderMyCases();
     await this.renderInbox();
@@ -5028,7 +5082,9 @@ Pages.corrections = {
     if (!body) { toast('Please write your note first', 'error'); return; }
     const articleId = $('#fc-article').value;
     const article = articleId ? await Store.get('articles', articleId) : null;
-    const rec = await Store.save('cases', {
+    let rec;
+    try {
+    rec = await Store.save('cases', {
       ref: Cases.newRef(),
       kind: NOTE_KINDS[this.state.kind] ? this.state.kind : 'other',
       articleId: article ? article.id : '',
@@ -5037,6 +5093,7 @@ Pages.corrections = {
       submitterName:  Auth.current().name,
       submitterEmail: Auth.current().email
     });
+    if (rec.blocked) { await this.render(); toast('Too many notes too quickly. Feedback is paused for a day.', 'error'); return; }
     await Store.save('casemsgs', {
       caseId: rec.id,
       body,
@@ -5044,6 +5101,7 @@ Pages.corrections = {
       author: Auth.current().name,
       authorEmail: Auth.current().email
     });
+    } catch (e) { toast(e.message, 'error'); await this.render(); return; }
     this.state.articleId = '';
     await this.render();
     toast(`Sent. Your reference is ${rec.ref}`, 'success');
@@ -5226,12 +5284,16 @@ Pages.corrections = {
     if (!Cases.isOpen(c)) { toast('This note is closed', 'error'); return; }
     const body = ($(`#add-${caseId}`)?.value || '').trim();
     if (!body) return;
-    await Store.save('casemsgs', {
-      caseId, body,
-      side: 'reader',
-      author: Auth.current().name,
-      authorEmail: Auth.current().email
-    });
+    let saved;
+    try {
+      saved = await Store.save('casemsgs', {
+        caseId, body,
+        side: 'reader',
+        author: Auth.current().name,
+        authorEmail: Auth.current().email
+      });
+    } catch (e) { toast(e.message, 'error'); return; }
+    if (saved && saved.blocked) { await this.render(); toast('Too many notes too quickly. Feedback is paused for a day.', 'error'); return; }
     await Store.save('cases', c);
     await this.render();
     toast('Sent', 'success');
@@ -5406,7 +5468,7 @@ Pages.about = {
 
     const card = (t) => {
       const photo = tribuneePhoto(t);
-      const portraitInner = photo ? `<img src="${photo}" alt="${escapeHtml(t.name)}" />` : escapeHtml(initials(t.name));
+      const portraitInner = photo ? `<img src="${safeUrl(photo)}" alt="${escapeHtml(t.name)}" />` : escapeHtml(initials(t.name));
       // Per-card edit permission: admin can edit anyone; non-admin tribunees can edit only their own profile.
       const isSelf = !!(t.email && t.email.toLowerCase() === currentEmail);
       const canEditCard = isEditing && (isAdmin || isSelf);
@@ -5495,7 +5557,7 @@ const groupByDivision = (people) => {
    any role text customised by the tribunees themselves are preserved.
    ===================================================================== */
 
-const SCHEMA_VERSION = 20;
+const SCHEMA_VERSION = 21;
 
 /* ─── THE ROSTER — EDIT THIS LIST as tribunees join or leave ───────────
    One list for both the first-time seed and the migrations.
@@ -5678,6 +5740,27 @@ const CHANGELOG_SEED = [
   "audience": "staff",
   "title": "Checking fast Typing Test scores",
   "body": "Admins now see a “Waiting for a check” box above the Typing Test leaderboard. Approve a score over 150 wpm to put it on the board, or turn it down to keep the person’s earlier best. Scores over 150 saved before this are waiting too."
+ },
+ {
+  "id": "chg-2026-12-07-hours",
+  "date": "2026-12-07",
+  "audience": "fiwa",
+  "title": "The Tribune has opening hours",
+  "body": "The website now opens at set times each day, following FIWA’s rules for devices: 9:30–10:00 AM, 12:30–2:10 PM, 3:30–5:50 PM and 8–9 PM (WIB). At other times you’ll see a page saying when it opens next. During alpha testing, only Tribunees and the testers can open it."
+ },
+ {
+  "id": "chg-2026-12-07-limits",
+  "date": "2026-12-07",
+  "audience": "fiwa",
+  "title": "Limits on notes and Typing Test results",
+  "body": "Sending more than three notes to the editors within a minute pauses Feedback & Corrections for your account for a day. Typing Test results are now checked against the keys you actually pressed, so scores made by scripts are refused."
+ },
+ {
+  "id": "chg-2026-12-07-staff-hours",
+  "date": "2026-12-07",
+  "audience": "staff",
+  "title": "Opening hours and the testers’ list",
+  "body": "Supervisors and admins can open the website at any time; everyone else follows the opening hours. During alpha, only Tribunees and the accounts on the testers’ list get in. Admins can lift a Feedback pause if it caught someone by mistake."
  }
 ];
 
@@ -5946,8 +6029,8 @@ async function migrateLegacyData() {
     }
   }
 
-  // ─── v17 → v20 (Dec 2026) ─────────────────────────────────────────────
-  if (current < 20) {
+  // ─── v17 → v21 (Dec 2026) ─────────────────────────────────────────────
+  if (current < 21) {
     // v18–20 (Dec 2026): change-log entries for choosing the lead story,
     // the searchable story picker and checking fast typing scores.
     const logged = new Set((await Store.list('changes')).map(c => c.id));
@@ -6112,5 +6195,5 @@ async function mountChrome() {
 /* The only door between the engine and React. */
 window.FITR = {
   ready, mountChrome, renderTabs, renderUserArea, setTitle,
-  Router, Pages, Auth, Store, Editor, Modal, SignIn, toast, Weather, WeatherIcons
+  Router, Pages, Auth, Store, Editor, Modal, SignIn, toast, Weather, WeatherIcons, OPEN_HOURS
 };

@@ -113,7 +113,7 @@ export async function submitScore(result, current) {
   if (fast ? Math.max(best, pend) >= result.wpm : best >= result.wpm) return current
   const me = Auth.current()
   const score = { wpm: result.wpm, acc: result.acc, raw: result.raw }
-  if (Store.remote) return await Store.save('typing', score)
+  if (Store.remote) return await Store.save('typing', { ...score, ks: result.ks })
   // The demo keeps the same shape the database does.
   const item = {
     id: current?.id || 'typ-' + me.email.toLowerCase().replace(/[^a-z0-9]+/g, '-'),

@@ -239,6 +239,27 @@ News stories an editor made Public, and the corrections to those stories.
 - Not yet covered: photos in articles are in the public `media` bucket,
   reachable by anyone who has the link.
 
+**Alpha list and opening hours (Ammar, Dec 2026)**
+- During alpha only Tribunees, supervisors, admins and the accounts on the
+  admin-only `readers` list can use the site; everyone else (guests too)
+  sees the "being tested" screen. The list's emails live only in the
+  database (`alpha-testers.sql` in the project files), never in the repo.
+- The site opens only 09:30–10:00, 12:30–14:10, 15:30–17:50 and
+  20:00–21:00 Jakarta time (FIWA's device hours); outside them everyone
+  but supervisors and admins sees the closed screen
+  (`components/Closed.jsx`).
+- Both are switches in `settings/site` (`gate`: readers|open, `hours`),
+  enforced in the database (`fitr_gate()`, checked by every read, write
+  and the editions files). No record = alpha list + hours on.
+
+**Security (Dec 2026 review)**
+- Record ids must be plain (`[A-Za-z0-9_.@-]`), picture links must be plain
+  links to our storage, site paths or inline images (`safeUrl()` in the
+  engine, checked again in `fitr_save`), and records have size limits.
+  Never write a stored value into HTML without `escapeHtml`/`safeUrl`.
+- Names on forum posts and note references (FTR-7KQ2) are set by the
+  database, never the browser.
+
 **Forum (a feed, not a discussion board)**
 - Only Tribunees can post. Only FIWA accounts read it.
 - **Announcement** posts: admins only. **General** posts: any Tribunee.
@@ -249,6 +270,9 @@ News stories an editor made Public, and the corrections to those stories.
 **Feedback & Corrections (private tickets)**
 - Any signed-in user can send a note (a mistake, a news tip, a question,
   or other feedback) and gets a ref like `FTR-7KQ2`.
+- More than three notes (or additions) within a minute pauses Feedback &
+  Corrections for that account for a day (a `blocks` record; admins are
+  exempt and can lift it).
 - Each note is a small chat between its sender and the editors. A sender
   sees only their own notes and can add to them while they are open.
 - All Tribunees can **read** the editors' inbox. Only **admins** can reply,
@@ -281,6 +305,10 @@ News stories an editor made Public, and the corrections to those stories.
   score that only its owner and the admins see; an admin approves or turns
   it down from the leaderboard. Old unchecked scores over 150 count as
   waiting. The database decides this (`fitr_typing_best`/`_pending`).
+- Each result carries the keys behind it (`fitr-skin.js` counts them):
+  the database refuses results with keys not from a real keyboard, too
+  few keys for the score, a test under 20 seconds, robot-even key gaps, or
+  two results within 25 seconds (`fitr_typing_keys_ok`).
 - Only Monkeytype's "time 30, English" results count; other modes are
   shown but not saved.
 

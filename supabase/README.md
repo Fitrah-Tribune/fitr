@@ -7,6 +7,7 @@ them it falls back to the in-browser demo, where any password works.
 |---|---|
 | `schema.sql` | The table, the permission rules, the photo bucket and the private editions bucket. |
 | `seed-content.sql` | What the site shows today: 5 editions, the news categories, the Edition 5 articles, the front-page picks and the Tribunee roster. No emails. |
+| `alpha-testers.sql` | **Not in this repo.** The alpha testers' emails (the `readers` list) and the site switches (alpha list, opening hours). In the project files (`website/supabase/alpha-testers.sql`). Never commit it. |
 | `people.sql` | **Not in this repo.** The allowlist and each profile's email. It's in the project files (`website/supabase/people.sql`). Never commit it. |
 
 ## How it works

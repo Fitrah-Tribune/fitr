@@ -135,7 +135,11 @@ function MonkeyFrame({ onResult, onOpenBoard }) {
         wpm: Math.round(num(d.exactWpm) || num(d.wpm)),
         acc: Math.round(num(d.acc) * 10) / 10,
         raw: Math.round(num(d.raw)),
-        testType: String(d.testType || '').replace(/\s+/g, ' ').trim()
+        testType: String(d.testType || '').replace(/\s+/g, ' ').trim(),
+        // The keys behind the result; the database checks them.
+        ks: d.ks && typeof d.ks === 'object' ? {
+          n: Number(d.ks.n) || 0, bad: Number(d.ks.bad) || 0, span: Number(d.ks.span) || 0,
+          cv: Number(d.ks.cv) || 0, fast: Number(d.ks.fast) || 0 } : null
       })
     }
     window.addEventListener('message', onMessage)
