@@ -239,18 +239,19 @@ News stories an editor made Public, and the corrections to those stories.
 - Not yet covered: photos in articles are in the public `media` bucket,
   reachable by anyone who has the link.
 
-**Alpha list and opening hours (Ammar, Dec 2026)**
+**Alpha list (Ammar, Dec 2026)**
 - During alpha only Tribunees, supervisors, admins and the accounts on the
   admin-only `readers` list can use the site; everyone else (guests too)
   sees the "being tested" screen. The list's emails live only in the
   database (`alpha-testers.sql` in the project files), never in the repo.
-- The site opens only 09:30–10:00, 12:30–14:10, 15:30–17:50 and
-  20:00–21:00 Jakarta time (FIWA's device hours); outside them everyone
-  but supervisors and admins sees the closed screen
+- Opening hours are OFF (Ammar, 7 Dec 2026: the school controls device
+  times). The switch stays: with `hours: true` the site opens only
+  09:30–10:00, 12:30–14:10, 15:30–17:50 and 20:00–21:00 Jakarta time, and
+  everyone but supervisors and admins sees the closed screen outside them
   (`components/Closed.jsx`).
 - Both are switches in `settings/site` (`gate`: readers|open, `hours`),
   enforced in the database (`fitr_gate()`, checked by every read, write
-  and the editions files). No record = alpha list + hours on.
+  and the editions files). No record = alpha list, hours off.
 
 **Security (Dec 2026 review)**
 - Record ids must be plain (`[A-Za-z0-9_.@-]`), picture links must be plain
@@ -330,9 +331,7 @@ News stories an editor made Public, and the corrections to those stories.
   supervisors and admins can remove any. A removed message stays on
   record: supervisors and admins still see what it said, everyone else
   sees only "Message removed by …".
-- Opening hours (for the chat and the whole site, following the school's
-  rules) are planned but not set yet (Ammar, Nov 2026: after talking to
-  the Mudir).
+- No opening hours of its own (the school controls device times).
 
 **Change log** (`changes`): admins write entries, each for one audience:
 everyone, FIWA accounts, Tribunees, or supervisors & admins. Each rank

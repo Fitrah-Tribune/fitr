@@ -5782,13 +5782,6 @@ const CHANGELOG_SEED = [
   "body": "Admins now see a “Waiting for a check” box above the Typing Test leaderboard. Approve a score over 150 wpm to put it on the board, or turn it down to keep the person’s earlier best. Scores over 150 saved before this are waiting too."
  },
  {
-  "id": "chg-2026-12-07-hours",
-  "date": "2026-12-07",
-  "audience": "fiwa",
-  "title": "The Tribune has opening hours",
-  "body": "The website now opens at set times each day, following FIWA’s rules for devices: 9:30–10:00 AM, 12:30–2:10 PM, 3:30–5:50 PM and 8–9 PM (WIB). At other times you’ll see a page saying when it opens next. During alpha testing, only Tribunees and the testers can open it."
- },
- {
   "id": "chg-2026-12-07-limits",
   "date": "2026-12-07",
   "audience": "fiwa",
@@ -5806,8 +5799,8 @@ const CHANGELOG_SEED = [
   "id": "chg-2026-12-07-staff-hours",
   "date": "2026-12-07",
   "audience": "staff",
-  "title": "Opening hours and the testers’ list",
-  "body": "Supervisors and admins can open the website at any time; everyone else follows the opening hours. During alpha, only Tribunees and the accounts on the testers’ list get in. Admins can lift a Feedback pause if it caught someone by mistake."
+  "title": "The testers’ list",
+  "body": "During alpha, only Tribunees, supervisors, admins and the accounts on the testers’ list can open the website. Admins can lift a Feedback pause if it caught someone by mistake."
  }
 ];
 

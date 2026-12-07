@@ -146,10 +146,12 @@ $$;
 --   gate:  'readers' (alpha, Dec 2026: only Tribunees, supervisors, admins
 --          and the people on the admin-managed `readers` list get in) or
 --          'open' (any account, under the usual rules).
---   hours: true (default) = the site opens only in FIWA's device hours,
---          Asia/Jakarta: 09:30–10:00, 12:30–14:10, 15:30–17:50, 20:00–21:00
---          (Ammar, Dec 2026). Admins and supervisors are never shut out.
--- With no record, the gate is 'readers' and the hours are on.
+--   hours: false (default) or true = the site opens only in FIWA's device
+--          hours, Asia/Jakarta: 09:30–10:00, 12:30–14:10, 15:30–17:50,
+--          20:00–21:00. Admins and supervisors are never shut out. Off
+--          (Ammar, 7 Dec 2026): the school controls device times itself;
+--          the switch stays in case it is wanted later.
+-- With no record, the gate is 'readers' and the hours are off.
 create or replace function public.fitr_settings() returns jsonb
 language sql stable security definer set search_path = public as $$
   select coalesce((select data from public.fitr_records where coll = 'settings' and id = 'site'), '{}'::jsonb)
@@ -185,7 +187,7 @@ begin
                     select 1 from public.fitr_records where coll = 'readers' and owner = me))) then
     return 'alpha';
   end if;
-  if coalesce((s ->> 'hours')::boolean, true) and not public.fitr_open_now() then return 'hours'; end if;
+  if coalesce((s ->> 'hours')::boolean, false) and not public.fitr_open_now() then return 'hours'; end if;
   return '';
 end $$;
 
@@ -207,7 +209,7 @@ language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
     'gate', public.fitr_gate(),
     'signedIn', public.fitr_email() <> '',
-    'hoursOn', coalesce((public.fitr_settings() ->> 'hours')::boolean, true),
+    'hoursOn', coalesce((public.fitr_settings() ->> 'hours')::boolean, false),
     'now', to_char(public.fitr_now_wib(), 'YYYY-MM-DD"T"HH24:MI:SS'),
     'notesBlockedUntil', (extract(epoch from public.fitr_notes_blocked_until()) * 1000)::bigint)
 $$;
