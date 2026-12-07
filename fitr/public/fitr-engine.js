@@ -5495,7 +5495,7 @@ const groupByDivision = (people) => {
    any role text customised by the tribunees themselves are preserved.
    ===================================================================== */
 
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 20;
 
 /* ─── THE ROSTER — EDIT THIS LIST as tribunees join or leave ───────────
    One list for both the first-time seed and the migrations.
@@ -5664,6 +5664,20 @@ const CHANGELOG_SEED = [
   "audience": "everyone",
   "title": "Search for a story when you send a note",
   "body": "When you send the editors a note, “Which story?” now opens a list you can search by title or writer, with the newest stories first."
+ },
+ {
+  "id": "chg-2026-12-07-typing-check",
+  "date": "2026-12-07",
+  "audience": "fiwa",
+  "title": "Fast Typing Test scores are checked",
+  "body": "Scores over 150 wpm now go on the Typing Test leaderboard only after an admin has checked them. Until then you see your own fast score as waiting, and your best checked score stays on the board."
+ },
+ {
+  "id": "chg-2026-12-07-typing-check-admins",
+  "date": "2026-12-07",
+  "audience": "staff",
+  "title": "Checking fast Typing Test scores",
+  "body": "Admins now see a “Waiting for a check” box above the Typing Test leaderboard. Approve a score over 150 wpm to put it on the board, or turn it down to keep the person’s earlier best. Scores over 150 saved before this are waiting too."
  }
 ];
 
@@ -5932,10 +5946,10 @@ async function migrateLegacyData() {
     }
   }
 
-  // ─── v17 → v19 (Dec 2026) ─────────────────────────────────────────────
-  if (current < 19) {
-    // v18–19 (Dec 2026): change-log entries for choosing the lead story
-    // and for the searchable story picker.
+  // ─── v17 → v20 (Dec 2026) ─────────────────────────────────────────────
+  if (current < 20) {
+    // v18–20 (Dec 2026): change-log entries for choosing the lead story,
+    // the searchable story picker and checking fast typing scores.
     const logged = new Set((await Store.list('changes')).map(c => c.id));
     for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
   }

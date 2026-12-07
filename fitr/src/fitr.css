@@ -3857,3 +3857,21 @@ footer.tribune-footer { margin-top: 0.5rem; }
 .feat-pick-search:focus { border-color: var(--navy); }
 .feat-pick-row[hidden] { display: none; }
 .feat-pick-summary, .modal.fixed-size .field-hint { flex: none; }
+
+/* Student Challenge: fast scores waiting for an admin's check (Dec 2026). */
+.typing-checks {
+  background: var(--paper-lift); border: 1px solid var(--rule); border-left: 3px solid var(--gold);
+  padding: 1.5rem; margin-bottom: 1.5rem; overflow-x: auto;
+}
+.typing-checks .strip-head h3 { font-family: var(--headline); font-weight: 700; font-size: 1.1rem; }
+.lb-mail { display: block; font-size: 0.72rem; color: var(--ink-muted); margin-top: 0.1rem; }
+.lb-act.lb-check { white-space: nowrap; text-align: right; }
+.lb-check button { margin-left: 0.6rem; }
+.lb-check button:first-child { color: var(--navy); }
+.lb-check button:disabled { opacity: 0.5; cursor: default; }
+.lb-wait { color: var(--ink-soft); }
+@media (max-width: 640px) {
+  .typing-checks { padding: 1.1rem 0.9rem; }
+  .lb-act.lb-check { white-space: normal; }
+  .lb-check button { display: block; margin: 0.2rem 0 0.2rem auto; }
+}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import useReactPage from '../lib/useReactPage'
-import { TEST_SECONDS, PREVIEW_SIZE, listScores, findMine, topScores } from '../lib/typing'
+import { TEST_SECONDS, PREVIEW_SIZE, listScores, findMine, topScores, onBoard } from '../lib/typing'
 
 // Route: /more
 // Extras from the Tribune. The Student Challenge leads, like a front-page
@@ -41,7 +41,7 @@ function ChallengeLead({ ready, version }) {
     return () => { live = false }
   }, [ready, version])
 
-  const list = board.list
+  const list = onBoard(board.list)   // scores waiting for a check aren't on the board
   const mine = fiwa ? findMine(list) : null
   const count = list.length
 

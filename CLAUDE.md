@@ -275,6 +275,12 @@ News stories an editor made Public, and the corrections to those stories.
 - One score per person: their best 30-second result. The name shown comes
   from the roster or the Google account, never from the browser.
 - Impossible scores (over 250 WPM) are refused. Only admins remove scores.
+- Scores over 150 WPM wait for an admin's check before they go on the
+  board (Ammar, Dec 2026, after fake 250s: the browser reports the score,
+  so it can be faked). The record keeps the checked best plus a `pending`
+  score that only its owner and the admins see; an admin approves or turns
+  it down from the leaderboard. Old unchecked scores over 150 count as
+  waiting. The database decides this (`fitr_typing_best`/`_pending`).
 - Only Monkeytype's "time 30, English" results count; other modes are
   shown but not saved.
 

@@ -139,6 +139,31 @@ language sql immutable as $$
   select coalesce(d ->> 'section', '') = 'external' and coalesce(d ->> 'visibility', '') = 'public'
 $$;
 
+-- Student Challenge: a typing record's checked best ({wpm, acc, raw}, or
+-- null) and its score waiting for an admin's check (or null). A best over
+-- 150 wpm that was never approved (saved before the check existed) counts
+-- as waiting, not as a best.
+create or replace function public.fitr_typing_best(d jsonb) returns jsonb
+language sql immutable as $$
+  select case
+    when d ->> 'wpm' is null then null
+    when (d ->> 'wpm')::numeric > 150 and not coalesce((d ->> 'verified')::boolean, false) then null
+    else jsonb_strip_nulls(jsonb_build_object('wpm', d -> 'wpm', 'acc', d -> 'acc', 'raw', d -> 'raw',
+                                              'verified', d -> 'verified'))
+  end
+$$;
+
+create or replace function public.fitr_typing_pending(d jsonb) returns jsonb
+language sql immutable as $$
+  select case
+    when d ? 'pending' and (d ->> 'wpm' is null or (d -> 'pending' ->> 'wpm')::numeric
+         > coalesce((public.fitr_typing_best(d) ->> 'wpm')::numeric, -1)) then d -> 'pending'
+    when d ->> 'wpm' is not null and public.fitr_typing_best(d) is null
+      then jsonb_build_object('wpm', d -> 'wpm', 'acc', d -> 'acc', 'raw', d -> 'raw')
+    else null
+  end
+$$;
+
 -- A stored row as the caller is allowed to see it: the JSON plus id and
 -- timestamps (in milliseconds, like Date.now()), plus the email only for
 -- those allowed. Returns null if the caller may not see the row at all.
@@ -182,6 +207,14 @@ begin
     when 'typing' then
       -- The Student Challenge leaderboard is for FIWA accounts.
       if not public.fitr_is_fiwa() then return null; end if;
+      -- Fast scores waiting for a check: only their owner and the admins
+      -- see them; everyone else sees the checked best, or no row at all.
+      out := jsonb_build_object('name', r.data -> 'name', 'seconds', r.data -> 'seconds')
+             || coalesce(public.fitr_typing_best(r.data), '{}'::jsonb);
+      if (mine or admin) and public.fitr_typing_pending(r.data) is not null then
+        out := out || jsonb_build_object('pending', public.fitr_typing_pending(r.data));
+      end if;
+      if out ->> 'wpm' is null and not (out ? 'pending') then return null; end if;
       -- Tribunees take part but don't count towards the final ranking
       -- (Ammar, Nov 2026): the board shows them in grey. Worked out from the
       -- allowlist on every read, never stored or sent by the browser.
@@ -273,6 +306,8 @@ declare
   wpm_   numeric;
   acc_   numeric;
   raw_   numeric;
+  best_  jsonb;
+  pend_  jsonb;
 begin
   if not public.fitr_known(coll) then raise exception 'Unknown collection %', coll; end if;
   if me = '' then raise exception 'Please sign in first'; end if;
@@ -280,7 +315,13 @@ begin
   -- Typing scores: one record per person, named after their account.
   if coll = 'typing' then
     if not public.fitr_is_fiwa() then raise exception 'The Student Challenge is for FIWA accounts'; end if;
-    rid := 'typ-' || substr(md5(me), 1, 16);
+    if item ? 'review' then
+      -- An admin approving or turning down someone's fast score.
+      if not admin then raise exception 'Only admins can check scores'; end if;
+      if rid is null then raise exception 'Which score?'; end if;
+    else
+      rid := 'typ-' || substr(md5(me), 1, 16);
+    end if;
   end if;
 
   if rid is not null then
@@ -432,28 +473,60 @@ begin
 
     when 'typing' then
       -- Only plausible 30-second results, and only a person's best is kept.
-      begin
-        wpm_ := round((data_ ->> 'wpm')::numeric);
-        acc_ := round((data_ ->> 'acc')::numeric, 1);
-        raw_ := round((data_ ->> 'raw')::numeric);
-      exception when others then raise exception 'That score could not be saved';
-      end;
-      if wpm_ is null or acc_ is null or raw_ is null
-         or wpm_ < 0 or wpm_ > 250 or acc_ < 0 or acc_ > 100 or raw_ < wpm_ or raw_ > 300 then
-        raise exception 'That score could not be saved';
+      -- Anything over 150 wpm waits for an admin's check (Ammar, Dec 2026,
+      -- after fake 250s on the alpha board): the browser reports the score,
+      -- so a fast one could be typed into the console. It is kept as
+      -- `pending` and shown only to its owner and the admins; the board
+      -- keeps the person's last checked best. See fitr_typing_best().
+      best_ := case when exists_ then public.fitr_typing_best(old.data) end;
+      pend_ := case when exists_ then public.fitr_typing_pending(old.data) end;
+
+      if item ? 'review' then
+        if not exists_ then raise exception 'That score is no longer there'; end if;
+        if pend_ is null then raise exception 'There is no score to check'; end if;
+        owner_ := old.owner;
+        if item ->> 'review' = 'approve'
+           and (best_ is null or (pend_ ->> 'wpm')::numeric > (best_ ->> 'wpm')::numeric) then
+          best_ := (pend_ - 'at') || jsonb_build_object('verified', true);
+        elsif item ->> 'review' not in ('approve', 'reject') then
+          raise exception 'Approve or reject?';
+        end if;
+        data_ := jsonb_build_object('name', old.data -> 'name', 'seconds', 30) || coalesce(best_, '{}'::jsonb);
+      else
+        begin
+          wpm_ := round((data_ ->> 'wpm')::numeric);
+          acc_ := round((data_ ->> 'acc')::numeric, 1);
+          raw_ := round((data_ ->> 'raw')::numeric);
+        exception when others then raise exception 'That score could not be saved';
+        end;
+        if wpm_ is null or acc_ is null or raw_ is null
+           or wpm_ < 0 or wpm_ > 250 or acc_ < 0 or acc_ > 100 or raw_ < wpm_ or raw_ > 300 then
+          raise exception 'That score could not be saved';
+        end if;
+        -- Not a new best (counting a fast score already waiting): nothing changes.
+        if (wpm_ <= 150 and coalesce((best_ ->> 'wpm')::numeric, -1) >= wpm_)
+           or (wpm_ > 150 and greatest(coalesce((best_ ->> 'wpm')::numeric, -1),
+                                       coalesce((pend_ ->> 'wpm')::numeric, -1)) >= wpm_) then
+          return public.fitr_get(coll, rid);
+        end if;
+        owner_ := me;
+        if wpm_ > 150 then
+          pend_ := jsonb_build_object('wpm', wpm_, 'acc', acc_, 'raw', raw_,
+                                      'at', (extract(epoch from now()) * 1000)::bigint);
+        else
+          best_ := jsonb_build_object('wpm', wpm_, 'acc', acc_, 'raw', raw_);
+        end if;
+        data_ := jsonb_build_object(
+          'seconds', 30,
+          -- The name comes from the roster or the Google account, never the browser.
+          'name', coalesce(
+            (select t.data ->> 'name' from public.fitr_records t where t.coll = 'tribunees' and t.owner = me limit 1),
+            nullif(auth.jwt() -> 'user_metadata' ->> 'full_name', ''),
+            nullif(auth.jwt() -> 'user_metadata' ->> 'name', ''),
+            split_part(me, '@', 1)))
+          || coalesce(best_, '{}'::jsonb)
+          || case when pend_ is not null then jsonb_build_object('pending', pend_) else '{}'::jsonb end;
       end if;
-      if exists_ and coalesce((old.data ->> 'wpm')::numeric, 0) >= wpm_ then
-        return public.fitr_get(coll, rid);
-      end if;
-      owner_ := me;
-      data_ := jsonb_build_object(
-        'wpm', wpm_, 'acc', acc_, 'raw', raw_, 'seconds', 30,
-        -- The name comes from the roster or the Google account, never the browser.
-        'name', coalesce(
-          (select t.data ->> 'name' from public.fitr_records t where t.coll = 'tribunees' and t.owner = me limit 1),
-          nullif(auth.jwt() -> 'user_metadata' ->> 'full_name', ''),
-          nullif(auth.jwt() -> 'user_metadata' ->> 'name', ''),
-          split_part(me, '@', 1)));
   end case;
 
   if exists_ then

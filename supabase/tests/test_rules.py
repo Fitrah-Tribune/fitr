@@ -238,6 +238,44 @@ check('Tribunee score marked Tribunee, from the allowlist', [r['tribunee'] for r
 check('browser cannot mark itself a Tribunee', save(FIWA,'typing',{'wpm':90,'acc':99,'raw':95,'tribunee':True})[0] and [r['tribunee'] for r in lst(KHAL,'typing') if r['name']!='Khalifah']==[False])
 check('admin removes a score', rm(ADMIN,'typing',sid)[0] and len(lst(ADMIN,'typing'))==1)
 
+# Fast scores wait for an admin's check (Ammar, Dec 2026)
+FAST='fast@fiwa.sch.id'
+def mine_of(who, owner_name):
+    return [r for r in lst(who,'typing') if r.get('name')==owner_name]
+ok,out = save(FAST,'typing',{'wpm':80,'acc':97,'raw':84}); fid = json.loads(out)['id'] if ok else ''
+ok,out = save(FAST,'typing',{'wpm':250,'acc':100,'raw':250}); r = json.loads(out) if ok else {}
+check('fast score saved as waiting, best kept', ok and r.get('wpm')==80 and (r.get('pending') or {}).get('wpm')==250, out)
+check('others see only the checked best', [(x.get('wpm'), 'pending' in x) for x in mine_of(KHAL,'fast')]==[(80, False)], mine_of(KHAL,'fast'))
+check('admin sees the waiting score', [(x.get('pending') or {}).get('wpm') for x in mine_of(ADMIN,'fast')]==[250])
+ok,out = save(FAST,'typing',{'wpm':200,'acc':99,'raw':201})
+check('a slower fast score keeps the waiting one', ok and json.loads(out)['pending']['wpm']==250, out)
+ok,out = save(FAST,'typing',{'wpm':100,'acc':98,'raw':102})
+check('a normal best still saves while one waits', ok and json.loads(out)['wpm']==100 and json.loads(out)['pending']['wpm']==250, out)
+check('student cannot approve a score', not save(FIWA,'typing',{'id':fid,'review':'approve'})[0])
+check('owner cannot approve own score', not save(FAST,'typing',{'id':fid,'review':'approve'})[0])
+check('Tribunee cannot approve a score', not save(KHAL,'typing',{'id':fid,'review':'approve'})[0])
+ok,out = save(ADMIN,'typing',{'id':fid,'review':'reject'})
+check('admin turns down a fast score, best stays', ok and json.loads(out).get('wpm')==100 and 'pending' not in json.loads(out), out)
+check('turning down keeps the owner', [x.get('email') for x in lst(FAST,'typing') if x.get('name')=='fast']==[FAST])
+save(FAST,'typing',{'wpm':180,'acc':99,'raw':182})
+ok,out = save(ADMIN,'typing',{'id':fid,'review':'approve'})
+check('admin approves a fast score', ok and json.loads(out).get('wpm')==180 and json.loads(out).get('verified') is True, out)
+check('approved score on the board for everyone', [x.get('wpm') for x in mine_of(KHAL,'fast')]==[180])
+check('nothing left to check', not save(ADMIN,'typing',{'id':fid,'review':'approve'})[0])
+check('browser cannot mark its own score checked', save(FIWA,'typing',{'wpm':170,'acc':99,'raw':171,'verified':True})[0]
+      and mine_of(KHAL,'student')==[])
+ok,out = save('new@fiwa.sch.id','typing',{'wpm':240,'acc':100,'raw':240})
+check('a first score that waits is hidden from others', ok and mine_of(KHAL,'new')==[], mine_of(KHAL,'new'))
+# Scores over 150 saved before the check (no "verified") count as waiting.
+raw("""insert into public.fitr_records(coll,id,owner,data) values
+ ('typing','typ-' || substr(md5('old@fiwa.sch.id'), 1, 16),'old@fiwa.sch.id','{"name":"old","wpm":250,"acc":100,"raw":250,"seconds":30}')""")
+check('old unchecked 250 hidden from the board', mine_of(KHAL,'old')==[])
+check('old unchecked 250 waits for admins', [(x.get('wpm'), (x.get('pending') or {}).get('wpm')) for x in mine_of(ADMIN,'old')]==[(None, 250)])
+ok,out = save('old@fiwa.sch.id','typing',{'wpm':60,'acc':95,'raw':63})
+check('a real score replaces an old unchecked 250', ok and json.loads(out).get('wpm')==60, out)
+ok,out = save(ADMIN,'typing',{'id':[x['id'] for x in mine_of(ADMIN,'old')][0],'review':'reject'})
+check('turning down the old 250 keeps the real score', ok and json.loads(out).get('wpm')==60 and 'pending' not in json.loads(out), out)
+
 # Supervisors (Nov 2026): the Mudir, the CAE, the advisor
 SUP='demo.mudir@fiwa.sch.id'
 raw("""insert into public.fitr_records(coll,id,owner,data) values
