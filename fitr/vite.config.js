@@ -15,13 +15,14 @@ export default defineConfig(({ mode }) => {
   // to this site's own project, so the policy can't send data to another one.
   let origin = ''
   try { origin = new URL(env.VITE_SUPABASE_URL).origin } catch { /* demo build */ }
+  let outDir = path.resolve(process.cwd(), 'dist')
   const exactSupabase = {
     name: 'fitr-exact-supabase-csp',
     apply: 'build',
-    configResolved(c) { this.outDir = path.resolve(c.root, c.build.outDir) },
+    configResolved(c) { outDir = path.resolve(c.root, c.build.outDir) },
     closeBundle() {
       if (!origin) return
-      const file = path.join(this.outDir, '_headers')
+      const file = path.join(outDir, '_headers')
       if (!fs.existsSync(file)) { console.warn(`[fitr] WARNING: ${file} missing, CSP not narrowed`); return }
       const host = new URL(origin).host
       const text = fs.readFileSync(file, 'utf8')
