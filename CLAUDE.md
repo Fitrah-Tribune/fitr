@@ -214,8 +214,8 @@ forum, feedback, corrections, or profiles must keep all of them. Enforce them
 Tribunee and admin come from the `allowlist` collection
 (`Auth.isTribunee()`, `Auth.isAdmin()`). Admins: Ammar, Aldebaraan, Fathan.
 
-**Supervisors (decided by Ammar, Nov 2026):** the Mudir, the CAE and
-the advisor. An allowlist entry with `supervisor: true`, a `title` (their
+**Supervisors (decided by Ammar, Nov 2026):** the Mudir, the Principal,
+the CAE and the Advisor. An allowlist entry with `supervisor: true`, a `title` (their
 named role, shown beside their name) and a `name`. They read everything
 the team reads (the forum, the editors' inbox, the Newsroom chat, every
 change-log entry) and can remove chat messages. They are not Tribunees or
@@ -255,8 +255,13 @@ News stories an editor made Public, and the corrections to those stories.
 - A correction is public only when the story it fixes is public; front-page
   picks likewise.
 - Feedback stays open to any signed-in account (notes are private anyway).
-- Not yet covered: photos in articles are in the public `media` bucket,
-  reachable by anyone who has the link.
+- Photos and videos are private too (Dec 2026): the `media` and `video`
+  buckets are not public. Links are `/m/<bucket>/<path>` and go through
+  the site's own function (`functions/m/[[path]].js`), which asks Supabase
+  as the signed-in reader (the `fitr_at` cookie, set in
+  `src/lib/backend.js`). The database (`fitr_media_readable`) hands a
+  file to FIWA accounts, or to anyone when a public story or a Tribunee
+  profile uses it, and only while the site's gate is open.
 
 **Alpha list (Ammar, Dec 2026)**
 - During alpha only Tribunees, supervisors, admins and the accounts on the
@@ -288,6 +293,15 @@ News stories an editor made Public, and the corrections to those stories.
   into a demo build (no Supabase keys); on the real site they come from the
   database, behind its rules.
 - New feedback notes and messages always get their id from the database.
+- Forum posts are at most 2,000 characters of text, checked by the
+  database too.
+- `public/_headers` sends the security headers: no framing by other
+  sites, and a Content-Security-Policy that only allows our own scripts,
+  Supabase, BMKG and Google Fonts. It still allows inline scripts because
+  the engine's HTML uses `onclick="…"` handlers; moving them to
+  `data-act` listeners (a page at a time) would let us drop
+  `'unsafe-inline'`. Add any new outside service to the policy, or it
+  will be blocked. The typing test keeps its own policy.
 
 **Forum (a feed, not a discussion board)**
 - Only Tribunees can post. Only FIWA accounts read it.
@@ -405,9 +419,10 @@ public user, a non-admin Tribunee, and an admin.
 - Emails are kept in the `owner` column and sent only to people allowed to
   see them. A feedback sender's name isn't stored unless they chose to show
   it.
-- Photos and PDFs picked in the editors are uploaded to the `media` bucket;
+- Photos and PDFs picked in the editors are uploaded to the private `media` bucket
+  (links are `/m/media/…`, see FIWA-only above);
   records keep only the link. No base64 in the database. Videos in stories
-  (MP4, WebM, MOV, up to 50 MB; in their own public `video` bucket; each person uploads at most 5 videos and 60 pictures or PDFs a day) are uploaded the moment they're added
+  (MP4, WebM, MOV, up to 50 MB; in their own private `video` bucket; each person uploads at most 5 videos and 60 pictures or PDFs a day) are uploaded the moment they're added
   (`Store.uploadFile`); `cleanRichHTML` keeps a `<video>` only when it
   comes from that storage, always with controls and never autoplaying.
 - A story's cover photo is stored whole; `coverAspect` only frames it

@@ -200,6 +200,21 @@ check('pictures still go up after five videos', upq('media'))
 raw(f"insert into storage.objects(bucket_id,name,owner) select 'media','articles/p'||g||'.png','{U1}' from generate_series(1,60) g")
 check('the 61st picture in a day is refused', not upq('media'))
 raw("delete from storage.objects")
+# Private pictures and videos (Dec 2026): who may open /m/<bucket>/<file>.
+def readable(who, b, n): return q(who, f"select public.fitr_media_readable('{b}','{n}')")[1] == 't'
+raw("""insert into public.fitr_records(coll,id,owner,data) values
+ ('articles','art-pubpic',null,'{"title":"P","section":"external","visibility":"public","coverImage":"/m/media/articles/pub.jpg"}'),
+ ('articles','art-inpic',null,'{"title":"I","section":"internal","visibility":"fiwa","body":"<img src=\\"/m/media/articles/in.jpg\\">"}')""")
+check('guest opens a picture in a public story', readable(GUEST,'media','articles/pub.jpg'))
+check('guest cannot open a picture in an Internal story', not readable(GUEST,'media','articles/in.jpg'))
+check('Gmail reader cannot open an Internal picture', not readable(PUB,'media','articles/in.jpg'))
+check('FIWA reader opens an Internal picture', readable(FIWA,'media','articles/in.jpg'))
+check('guest cannot open a picture used nowhere public', not readable(GUEST,'media','threads/x.jpg'))
+check('guest cannot open a video by name trick', not readable(GUEST,'video','articles/pub.jpg'))
+raw("delete from public.fitr_records where id in ('art-pubpic','art-inpic')")
+check('a forum post over 2,000 characters is refused', not save(KHAL,'threads',{'body':'<p>'+'a'*2001+'</p>','category':'general'})[0])
+check('a 2,000-character post with formatting is fine', save(KHAL,'threads',{'body':'<p><b>'+'a'*1990+'</b> &amp; ok</p>','category':'general'})[0])
+raw("delete from public.fitr_records where coll='threads'")
 check('timestamps are milliseconds', isinstance(art['createdAt'],int) and art['createdAt']>1.7e12)
 
 # Featured / categories

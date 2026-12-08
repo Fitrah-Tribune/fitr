@@ -577,6 +577,10 @@ begin
         if not admin then raise exception 'Only admins can change posts'; end if;
       else
         if not trib then raise exception 'Only Tribunees can post to the forum'; end if;
+        -- Posts are up to 2,000 characters of text (the HTML around it aside).
+        if length(regexp_replace(regexp_replace(coalesce(data_ ->> 'body', ''), '<[^>]*>', '', 'g'), '&[a-z0-9#]+;', 'x', 'gi')) > 2000 then
+          raise exception 'Posts are up to 2,000 characters';
+        end if;
         if data_ ->> 'category' = 'announcement' and not admin then raise exception 'Only admins can post announcements'; end if;
         if coalesce((data_ ->> 'pinned')::boolean, false) and not admin then raise exception 'Only admins can pin posts'; end if;
       end if;
@@ -913,22 +917,25 @@ grant execute on function public.fitr_list(text), public.fitr_get(text, text),
 --  STORAGE — photos and PDFs
 -- =====================================================================
 --  Images pasted into articles, forum posts and profiles are uploaded to
---  the public "media" bucket; the record keeps only the link. Anyone can
---  view them; only Tribunees can upload.
+--  the "media" bucket, videos to "video"; the record keeps only the link,
+--  /m/<bucket>/<file>. Both buckets are private (Dec 2026): the site's
+--  /m/ function (fitr/functions/m) fetches a file as the person viewing
+--  it, and fitr_media_readable() below decides. Only Tribunees and
+--  supervisors upload.
 -- =====================================================================
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('media', 'media', true, 15728640,
+values ('media', 'media', false, 15728640,
         array['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf'])
-on conflict (id) do update set public = true, file_size_limit = excluded.file_size_limit,
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
   allowed_mime_types = excluded.allowed_mime_types;
 
 --  Videos in stories (Dec 2026) have a bucket of their own, so the type
 --  the storage server enforces and the daily video limit agree (security
 --  review: a video renamed .png used to count as a picture).
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('video', 'video', true, 52428800, array['video/mp4', 'video/webm', 'video/quicktime'])
-on conflict (id) do update set public = true, file_size_limit = excluded.file_size_limit,
+values ('video', 'video', false, 52428800, array['video/mp4', 'video/webm', 'video/quicktime'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
   allowed_mime_types = excluded.allowed_mime_types;
 
 --  The printed editions (PDFs and front pages) are in the private
@@ -988,6 +995,26 @@ drop policy if exists "fitr media: admins read" on storage.objects;
 create policy "fitr media: admins read" on storage.objects
   for select to authenticated
   using (bucket_id in ('media', 'video') and public.fitr_is_admin());
+
+-- Who may open a picture or video (Dec 2026, when the buckets went
+-- private): anyone the site is open to, if it is FIWA's (a FIWA account)
+-- or shown to everyone: in a public External News story, or a Tribunee's
+-- photo on the About page. Everything else (Internal News, the forum,
+-- FIWA-only stories) needs a FIWA account.
+create or replace function public.fitr_media_readable(bucket text, name text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.fitr_gate() = '' and (
+    public.fitr_is_fiwa()
+    or exists (
+      select 1 from public.fitr_records r
+      where ((r.coll = 'articles' and public.fitr_article_public(r.data)) or r.coll = 'tribunees')
+        and strpos(r.data::text, '/m/' || bucket || '/' || name) > 0))
+$$;
+grant execute on function public.fitr_media_readable(text, text) to anon, authenticated;
+drop policy if exists "fitr media: readers" on storage.objects;
+create policy "fitr media: readers" on storage.objects
+  for select to anon, authenticated
+  using (bucket_id in ('media', 'video') and public.fitr_media_readable(bucket_id, name));
 
 -- =====================================================================
 --  ONE-OFF DATA FIX (Nov 2026, FIWA-only): safe to re-run.

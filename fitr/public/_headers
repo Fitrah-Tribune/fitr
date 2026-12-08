@@ -1,8 +1,21 @@
 # Cloudflare Pages response headers (Dec 2026, security review).
-# Stop other sites from framing the Tribune (clickjacking); the typing
-# test's frame is on our own site, so 'self' is allowed.
+# - Stop other sites from framing the Tribune (clickjacking); the typing
+#   test's frame is on our own site, so 'self' is allowed.
+# - Content-Security-Policy: the page may only load scripts, styles, fonts,
+#   pictures and videos from the site itself (pictures and videos come
+#   through /m/), Google Fonts, and talk to our Supabase project. A story
+#   can't pull in anything from another site. Inline scripts are still
+#   allowed because the engine builds its buttons with onclick="…"
+#   (CLAUDE.md); cleanRichHTML keeps scripts out of stories.
 /*
   X-Frame-Options: SAMEORIGIN
-  Content-Security-Policy: frame-ancestors 'self'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.supabase.co; media-src 'self' blob: data: https://*.supabase.co; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.bmkg.go.id; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'
+
+# The typing test has its own policy in its <head> (it needs more for
+# Monkeytype's code); only the framing rule is added here.
+/typing/*
+  ! Content-Security-Policy
+  Content-Security-Policy: frame-ancestors 'self'

@@ -182,7 +182,9 @@ const supabaseDriver = {
     // Already uploaded (same content) is fine: the link is the same.
     if (error && /row-level security|policy/i.test(error.message)) throw new Error(supabaseDriver.UPLOAD_LIMIT);
     if (error && !/exists|duplicate/i.test(error.message)) throw new Error('Upload failed: ' + error.message);
-    return priv ? `private:${path}` : bucket.getPublicUrl(path).data.publicUrl;
+    // Pictures are private too (Dec 2026): the site serves them at /m/…
+    // to whoever may see them (functions/m).
+    return priv ? `private:${path}` : `/m/media/${path}`;
   },
 
   // A file uploaded as it is (videos, Dec 2026), named by its content.
@@ -197,7 +199,7 @@ const supabaseDriver = {
     const { error } = await bucket.upload(path, file, { contentType: file.type, upsert: false });
     if (error && /row-level security|policy/i.test(error.message)) throw new Error(this.UPLOAD_LIMIT);
     if (error && !/exists|duplicate/i.test(error.message)) throw new Error(error.message);
-    return bucket.getPublicUrl(path).data.publicUrl;
+    return `/m/video/${path}`;
   },
 
   /* A link for a stored file. "private:<file>" is in the private editions
@@ -2748,14 +2750,14 @@ function mediaOrigin() {
 function richImageOk(v) {
   if (/^data:image\/(png|jpe?g|gif|webp);/.test(v) || /^\/(?![\/\\])/.test(v)) return true;
   const origin = mediaOrigin();
-  return !!origin && v.startsWith(origin.toLowerCase() + '/storage/v1/object/public/media/');
+  return /^\/m\/media\/[a-z0-9/._-]+$/.test(v)
+    || (!!origin && v.startsWith(origin.toLowerCase() + '/storage/v1/object/public/media/'));
 }
 /* Videos in stories (Dec 2026) are uploaded files in our own storage,
    never links to other sites. The demo keeps small ones inline. */
 function richVideoOk(v) {
   if (!Store.remote && /^data:video\/(mp4|webm|quicktime);/.test(v)) return true;
-  const origin = mediaOrigin();
-  return !!origin && v.startsWith(origin.toLowerCase() + '/storage/v1/object/public/video/');
+  return /^\/m\/video\/[a-z0-9/._-]+$/.test(v);
 }
 function cleanStyle(el) {
   const raw = el.getAttribute('style') || '';
@@ -6314,6 +6316,13 @@ const CHANGELOG_SEED = [
   "audience": "everyone",
   "title": "Videos in stories",
   "body": "Stories can now include videos, and cover photos keep the shape they were taken in."
+ },
+ {
+  "id": "chg-2026-12-08-private-media",
+  "date": "2026-12-08",
+  "audience": "fiwa",
+  "title": "Photos and videos stay inside FIWA",
+  "body": "Pictures and videos in stories now open only for FIWA accounts, like the stories themselves. Photos in stories the editors made public, and Tribunees' profile photos, still show to everyone."
  },
  {
   "id": "chg-2026-12-08-staff-checks",
