@@ -91,6 +91,24 @@ language sql stable security definer set search_path = public as $$
     limit 1), '')
 $$;
 
+-- The three checks a story passes before it goes live (Ammar, Dec 2026):
+-- the Editors (admins, and anyone with "editor": true on the allowlist),
+-- the CAE ("review": "cae") and the Advisor ("review": "advisor").
+create or replace function public.fitr_can_review(stage text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.fitr_is_fiwa() and exists (
+    select 1 from public.fitr_records
+    where coll = 'allowlist' and owner = public.fitr_email()
+      and case stage
+            when 'editors' then (coalesce((data ->> 'admin')::boolean, false)
+                                 and not coalesce((data ->> 'supervisor')::boolean, false))
+                                or coalesce((data ->> 'editor')::boolean, false)
+            when 'cae'     then data ->> 'review' = 'cae'
+            when 'advisor' then data ->> 'review' = 'advisor'
+            else false
+          end)
+$$;
+
 -- An admin: an allowlist entry with "admin": true (never a supervisor).
 create or replace function public.fitr_is_admin() returns boolean
 language sql stable security definer set search_path = public as $$
@@ -124,6 +142,7 @@ language sql immutable as $$
     when 'chat'      then 'authorEmail'
     when 'readers'   then 'email'
     when 'blocks'    then 'email'
+    when 'reviews'   then 'writerEmail'
   end
 $$;
 
@@ -131,7 +150,7 @@ create or replace function public.fitr_known(coll text) returns boolean
 language sql immutable as $$
   select coll in ('articles', 'editions', 'corrections', 'featured', 'newsTabs', 'threads',
                   'tribunees', 'allowlist', 'cases', 'casemsgs', 'drafts', 'typing',
-                  'chat', 'changes', 'readers', 'blocks', 'settings')
+                  'chat', 'changes', 'readers', 'blocks', 'settings', 'reviews')
 $$;
 
 -- An article anyone may read: External News that an editor set to Public.
@@ -322,6 +341,9 @@ begin
           and not coalesce((a.data ->> 'supervisor')::boolean, false)));
     when 'allowlist' then
       if not (mine or admin) then return null; end if;
+    when 'reviews' then
+      -- Stories being checked: the team and the supervisors.
+      if not (trib or sup) then return null; end if;
     when 'readers' then
       -- Who may open the site during alpha: admins only.
       if not admin then return null; end if;
@@ -364,7 +386,7 @@ begin
   -- Who may see the email.
   if field is not null and r.owner is not null and (
        mine
-       or (admin and r.coll in ('articles', 'threads', 'tribunees', 'allowlist', 'drafts', 'typing', 'chat', 'readers', 'blocks'))
+       or (admin and r.coll in ('articles', 'threads', 'tribunees', 'allowlist', 'drafts', 'typing', 'chat', 'readers', 'blocks', 'reviews'))
        or (admin and r.coll = 'casemsgs' and r.data ->> 'side' = 'tribune')
      ) then
     out := out || jsonb_build_object(field, r.owner);
@@ -415,6 +437,12 @@ declare
   raw_   numeric;
   best_  jsonb;
   pend_  jsonb;
+  stage_ text;
+  next_  text;
+  who_   text;
+  aid_   text;
+  f_     jsonb;
+  now_   bigint := (extract(epoch from now()) * 1000)::bigint;
 begin
   if not public.fitr_known(coll) then raise exception 'Unknown collection %', coll; end if;
   if me = '' then raise exception 'Please sign in first'; end if;
@@ -489,7 +517,7 @@ begin
   -- Size limits: stories and drafts can be long; nothing else needs to be.
   -- An edition number is a number (it is written into the editors' forms).
   if coalesce(data_ ->> 'edition', '') !~ '^([0-9]{1,4})?$' then raise exception 'The edition must be a number'; end if;
-  if octet_length(data_::text) > (case when coll in ('articles', 'drafts', 'editions') then 300000 else 20000 end) then
+  if octet_length(data_::text) > (case when coll in ('articles', 'drafts', 'editions', 'reviews') then 300000 else 20000 end) then
     raise exception 'That is too long to save';
   end if;
   if coll in ('cases', 'casemsgs') and length(coalesce(data_ ->> 'body', '')) > 3000 then
@@ -522,6 +550,16 @@ begin
   case coll
     when 'articles', 'featured', 'newsTabs' then
       if not trib then raise exception 'Only Tribunees can do that'; end if;
+      -- Every story goes live through the three checks (Ammar, Dec 2026):
+      -- a new one only by the Advisor's approval (in 'reviews' below).
+      -- Editors still fix a published story directly (corrections); other
+      -- Tribunees send their changes in to be checked.
+      if coll = 'articles' and not exists_ then
+        raise exception 'New stories go live after the Editors, the CAE and the Advisor check them. Send it in from the Writer''s desk.';
+      end if;
+      if coll = 'articles' and not public.fitr_can_review('editors') then
+        raise exception 'Only Editors change a published story. Send your changes in to be checked.';
+      end if;
       -- Internal News is always FIWA-only: no editor can make it public.
       if coll = 'articles' and coalesce(data_ ->> 'section', '') <> 'external' then
         data_ := data_ || '{"visibility": "fiwa"}'::jsonb;
@@ -539,6 +577,10 @@ begin
         if not admin then raise exception 'Only admins can change posts'; end if;
       else
         if not trib then raise exception 'Only Tribunees can post to the forum'; end if;
+        -- Posts are up to 2,000 characters of text (the HTML around it aside).
+        if length(regexp_replace(regexp_replace(coalesce(data_ ->> 'body', ''), '<[^>]*>', '', 'g'), '&[a-z0-9#]+;', 'x', 'gi')) > 2000 then
+          raise exception 'Posts are up to 2,000 characters';
+        end if;
         if data_ ->> 'category' = 'announcement' and not admin then raise exception 'Only admins can post announcements'; end if;
         if coalesce((data_ ->> 'pinned')::boolean, false) and not admin then raise exception 'Only admins can pin posts'; end if;
       end if;
@@ -570,6 +612,85 @@ begin
         if owner_ is null or owner_ not like '%@fiwa.sch.id' then raise exception 'A reader needs a FIWA email'; end if;
       end if;
       if coll = 'settings' and rid is distinct from 'site' then raise exception 'Unknown setting'; end if;
+
+    when 'reviews' then
+      -- A story on its way to the site (Ammar, Dec 2026): the writer sends
+      -- it in, then the Editors, the CAE and the Advisor each approve it or
+      -- send it back with a note. Whoever holds the story can fix it. The
+      -- stage and the record of who did what are kept here, never sent by
+      -- the browser; the Advisor's approval publishes it.
+      who_ := coalesce(
+        (select t.data ->> 'name' from public.fitr_records t where t.coll = 'tribunees' and t.owner = me limit 1),
+        (select a.data ->> 'name' from public.fitr_records a where a.coll = 'allowlist' and a.owner = me limit 1),
+        nullif(auth.jwt() -> 'user_metadata' ->> 'full_name', ''),
+        split_part(me, '@', 1));
+      if data_ ? 'fields' and jsonb_typeof(data_ -> 'fields') is distinct from 'object' then
+        raise exception 'That story can''t be saved';
+      end if;
+      if coalesce(data_ #>> '{fields,edition}', '') !~ '^([0-9]{1,4})?$' then raise exception 'The edition must be a number'; end if;
+      if not exists_ then
+        if not trib then raise exception 'Only Tribunees send stories in'; end if;
+        -- At most five stories in the checks per writer at once, so the
+        -- Editors' list can't be flooded (security review, Dec 2026).
+        if (select count(*) from public.fitr_records r where r.coll = 'reviews' and r.owner = me
+            and coalesce(r.data ->> 'stage', '') <> 'published') >= 5 then
+          raise exception 'You already have five stories in the checks. Wait for one to finish, or take one back.';
+        end if;
+        if coalesce(trim(data_ #>> '{fields,title}'), '') = '' then raise exception 'Title is required'; end if;
+        aid_ := nullif(data_ ->> 'articleId', '');
+        if aid_ is not null and not exists (select 1 from public.fitr_records r where r.coll = 'articles' and r.id = aid_) then
+          raise exception 'That story is no longer on the site';
+        end if;
+        data_ := jsonb_build_object('fields', data_ -> 'fields', 'articleId', aid_, 'stage', 'editors',
+          'writer', who_, 'log', jsonb_build_array(jsonb_build_object('act', 'sent', 'by', who_, 'at', now_)));
+      else
+        stage_ := old.data ->> 'stage';
+        if stage_ = 'published' then raise exception 'This story is already on the site'; end if;
+        f_ := coalesce(data_ -> 'fields', old.data -> 'fields');
+        case coalesce(item ->> 'act', '')
+          when 'edit' then
+            -- Fixes by whoever holds the story now.
+            if not ((stage_ = 'returned' and old.owner = me) or public.fitr_can_review(stage_)) then
+              raise exception 'You can''t change this story now';
+            end if;
+            data_ := old.data || jsonb_build_object('fields', f_);
+          when 'send' then
+            -- The writer sends it in again after fixing what was asked.
+            if not (stage_ = 'returned' and old.owner = me) then raise exception 'You can''t send this story in now'; end if;
+            data_ := old.data || jsonb_build_object('fields', f_, 'stage', 'editors',
+              'log', (old.data -> 'log') || jsonb_build_object('act', 'sent', 'by', who_, 'at', now_));
+          when 'return', 'approve' then
+            if not public.fitr_can_review(stage_) then raise exception 'This check isn''t yours'; end if;
+            if item ->> 'act' = 'return' then
+              if coalesce(trim(item ->> 'note'), '') = '' then raise exception 'Say what needs fixing'; end if;
+              if length(item ->> 'note') > 2000 then raise exception 'Keep the note under 2000 characters'; end if;
+              next_ := 'returned';
+            else
+              if stage_ = 'editors' and old.owner = me then raise exception 'Another Editor checks your own story'; end if;
+              next_ := case stage_ when 'editors' then 'cae' when 'cae' then 'advisor' else 'published' end;
+            end if;
+            data_ := old.data || jsonb_build_object('fields', f_, 'stage', next_,
+              'log', (old.data -> 'log') || jsonb_strip_nulls(jsonb_build_object(
+                'act', case when next_ = 'returned' then 'returned' else 'approved' end,
+                'stage', stage_, 'by', who_, 'title', nullif(public.fitr_title(), ''),
+                'note', nullif(trim(coalesce(item ->> 'note', '')), ''), 'at', now_)));
+            if next_ = 'published' then
+              -- The Advisor's approval puts the story on the site.
+              f_ := f_ - 'id' - 'createdAt' - 'updatedAt' - 'authorEmail';
+              if coalesce(f_ ->> 'section', '') <> 'external' then f_ := f_ || '{"visibility": "fiwa"}'::jsonb; end if;
+              aid_ := nullif(old.data ->> 'articleId', '');
+              if aid_ is not null and exists (select 1 from public.fitr_records r where r.coll = 'articles' and r.id = aid_) then
+                update public.fitr_records r set data = f_, updated_at = now() where r.coll = 'articles' and r.id = aid_;
+              else
+                aid_ := 'art-' || now_ || '-' || substr(md5(random()::text), 1, 5);
+                insert into public.fitr_records (coll, id, owner, data) values ('articles', aid_, old.owner, f_);
+              end if;
+              data_ := data_ || jsonb_build_object('articleId', aid_, 'publishedAt', now_);
+            end if;
+          else
+            raise exception 'Approve, send back or fix?';
+        end case;
+      end if;
 
     when 'drafts' then
       if not trib then raise exception 'Only Tribunees have a Writer''s desk'; end if;
@@ -753,7 +874,11 @@ begin
   if not found then return; end if;
 
   case coll
-    when 'articles', 'featured', 'newsTabs' then
+    when 'articles' then
+      -- Taking a story off the site is an Editor's call, like changing it
+      -- (security review, Dec 2026).
+      if not public.fitr_can_review('editors') then raise exception 'Only Editors can take a story off the site'; end if;
+    when 'featured', 'newsTabs' then
       if not trib then raise exception 'Only Tribunees can do that'; end if;
     when 'editions', 'corrections', 'tribunees', 'allowlist', 'changes' then
       if not admin then raise exception 'Only admins can do that'; end if;
@@ -762,6 +887,11 @@ begin
       if not (admin or (trib and old.owner = me)) then raise exception 'You can only delete your own posts'; end if;
     when 'drafts' then
       if old.owner is distinct from me then raise exception 'Not your draft'; end if;
+    when 'reviews' then
+      -- The writer takes back a story that isn't live yet; admins tidy up.
+      if not (admin or (old.owner = me and old.data ->> 'stage' <> 'published')) then
+        raise exception 'Only the writer can take this story back';
+      end if;
     when 'typing' then
       if not admin then raise exception 'Only admins can remove scores'; end if;
     when 'readers', 'blocks' then
@@ -787,14 +917,25 @@ grant execute on function public.fitr_list(text), public.fitr_get(text, text),
 --  STORAGE — photos and PDFs
 -- =====================================================================
 --  Images pasted into articles, forum posts and profiles are uploaded to
---  the public "media" bucket; the record keeps only the link. Anyone can
---  view them; only Tribunees can upload.
+--  the "media" bucket, videos to "video"; the record keeps only the link,
+--  /m/<bucket>/<file>. Both buckets are private (Dec 2026): the site's
+--  /m/ function (fitr/functions/m) fetches a file as the person viewing
+--  it, and fitr_media_readable() below decides. Only Tribunees and
+--  supervisors upload.
 -- =====================================================================
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('media', 'media', true, 15728640,
+values ('media', 'media', false, 15728640,
         array['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf'])
-on conflict (id) do update set public = true, file_size_limit = excluded.file_size_limit,
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+--  Videos in stories (Dec 2026) have a bucket of their own, so the type
+--  the storage server enforces and the daily video limit agree (security
+--  review: a video renamed .png used to count as a picture).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('video', 'video', false, 52428800, array['video/mp4', 'video/webm', 'video/quicktime'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
   allowed_mime_types = excluded.allowed_mime_types;
 
 --  The printed editions (PDFs and front pages) are in the private
@@ -823,20 +964,57 @@ create policy "fitr editions: admins remove" on storage.objects
   for delete to authenticated
   using (bucket_id = 'editions' and public.fitr_is_admin());
 
+-- Uploads per person per day (security review, Dec 2026: both buckets are
+-- public, and videos are big): 60 pictures or PDFs, and 5 videos.
+drop function if exists public.fitr_upload_ok(text) cascade;
+create or replace function public.fitr_upload_ok(bucket text) returns boolean
+language sql stable security definer set search_path = public, storage as $$
+  select auth.uid() is not null
+    and (public.fitr_is_tribunee() or public.fitr_is_supervisor()) and public.fitr_gate() = ''
+    and (select count(*) from storage.objects o
+         where o.owner = auth.uid() and o.bucket_id = fitr_upload_ok.bucket
+           and o.created_at > now() - interval '1 day') < case fitr_upload_ok.bucket when 'video' then 5 else 60 end
+$$;
+grant execute on function public.fitr_upload_ok(text) to authenticated;
+
 drop policy if exists "fitr media: Tribunees upload" on storage.objects;
 create policy "fitr media: Tribunees upload" on storage.objects
   for insert to authenticated
-  with check (bucket_id = 'media' and public.fitr_is_tribunee() and public.fitr_gate() = '');
+  with check (bucket_id = 'media' and public.fitr_upload_ok('media'));
+drop policy if exists "fitr video: Tribunees upload" on storage.objects;
+create policy "fitr video: Tribunees upload" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'video' and public.fitr_upload_ok('video'));
 -- Admins can really take a photo down (consent requests, the images ruling).
 drop policy if exists "fitr media: admins remove" on storage.objects;
 create policy "fitr media: admins remove" on storage.objects
   for delete to authenticated
-  using (bucket_id = 'media' and public.fitr_is_admin());
+  using (bucket_id in ('media', 'video') and public.fitr_is_admin());
 -- Supabase needs to read an object before deleting it, so admins can.
 drop policy if exists "fitr media: admins read" on storage.objects;
 create policy "fitr media: admins read" on storage.objects
   for select to authenticated
-  using (bucket_id = 'media' and public.fitr_is_admin());
+  using (bucket_id in ('media', 'video') and public.fitr_is_admin());
+
+-- Who may open a picture or video (Dec 2026, when the buckets went
+-- private): anyone the site is open to, if it is FIWA's (a FIWA account)
+-- or shown to everyone: in a public External News story, or a Tribunee's
+-- photo on the About page. Everything else (Internal News, the forum,
+-- FIWA-only stories) needs a FIWA account.
+create or replace function public.fitr_media_readable(bucket text, name text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.fitr_gate() = '' and (
+    public.fitr_is_fiwa()
+    or exists (
+      select 1 from public.fitr_records r
+      where ((r.coll = 'articles' and public.fitr_article_public(r.data)) or r.coll = 'tribunees')
+        and strpos(r.data::text, '/m/' || bucket || '/' || name) > 0))
+$$;
+grant execute on function public.fitr_media_readable(text, text) to anon, authenticated;
+drop policy if exists "fitr media: readers" on storage.objects;
+create policy "fitr media: readers" on storage.objects
+  for select to anon, authenticated
+  using (bucket_id in ('media', 'video') and public.fitr_media_readable(bucket_id, name));
 
 -- =====================================================================
 --  ONE-OFF DATA FIX (Nov 2026, FIWA-only): safe to re-run.

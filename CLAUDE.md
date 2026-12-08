@@ -83,7 +83,8 @@ fitr/
 | `/about`, `/about/standards`, `/about/tribunees` | `about` | `About.jsx` |
 | `/article/:id` | `article` | `Article.jsx` |
 | `/tribunee/:id` | `tribunee` | `Tribunee.jsx` |
-| `/write`, `/write/:id` | `write` | `Write.jsx` (the Writer's desk; Tribunees only) |
+| `/write`, `/write/:id` | `write` | `Write.jsx` (the Writer's desk; Tribunees only. `/write/rev-…` opens a story being checked for whoever holds it, supervisors included) |
+| `/review`, `/review/:id` | `review` | `Review.jsx` (Checks: every story on its way through the Editors, the CAE and the Advisor; Tribunees and supervisors) |
 | `/more` | `more` | `More.jsx` (extras: the Student Challenge leads with its top 5, the weather sits in the side column; real React) |
 | `/chat` | — | redirects to `/feedback` (the Newsroom) |
 | `/whats-new` | `changes` | `Changes.jsx` (the change log, by rank; linked in the footer; real React) |
@@ -213,13 +214,31 @@ forum, feedback, corrections, or profiles must keep all of them. Enforce them
 Tribunee and admin come from the `allowlist` collection
 (`Auth.isTribunee()`, `Auth.isAdmin()`). Admins: Ammar, Aldebaraan, Fathan.
 
-**Supervisors (decided by Ammar, Nov 2026):** the Mudir, the CAE and
-the advisor. An allowlist entry with `supervisor: true`, a `title` (their
+**Supervisors (decided by Ammar, Nov 2026):** the Mudir, the Principal,
+the CAE and the Advisor. An allowlist entry with `supervisor: true`, a `title` (their
 named role, shown beside their name) and a `name`. They read everything
 the team reads (the forum, the editors' inbox, the Newsroom chat, every
 change-log entry) and can remove chat messages. They are not Tribunees or
-admins: they don't publish, post, reply to notes or change the site
-(`Auth.isSupervisor()`, `Auth.title()`).
+admins: they don't post, reply to notes or change the site
+(`Auth.isSupervisor()`, `Auth.title()`). The CAE and the Advisor do
+check stories (below).
+
+**The three checks (Ammar, Dec 2026)**
+- No story goes straight onto the site. The writer sends it in from the
+  Writer's desk (a `reviews` record); then the **Editors** (admins, and
+  allowlist entries with `editor: true`), the **CAE** (`review: 'cae'`) and
+  the **Advisor** (`review: 'advisor'`) each approve it or send it back
+  with a note. The Advisor's approval publishes it. Checks page: `/review`.
+- Whoever holds the story can fix its text: the checker of the current
+  stage, or the writer once it's sent back. A story sent back starts again
+  with the Editors. The writer can't pass the Editors stage on their own
+  story.
+- Changes to a live story go through the same checks; only an Editor may
+  change a live story directly (corrections) or take it off the site. A
+  writer has at most five stories in the checks at once.
+- The stage and the history (who sent, approved or sent back, with notes)
+  are set by the database (`fitr_save` 'reviews', `fitr_can_review`),
+  never the browser. Only the team and supervisors see stories in checks.
 
 **FIWA-only (decided by Ammar, Nov 2026, after the Mudir's concern about
 the public seeing FIWA's internal matters):** the site is for the FIWA
@@ -236,8 +255,13 @@ News stories an editor made Public, and the corrections to those stories.
 - A correction is public only when the story it fixes is public; front-page
   picks likewise.
 - Feedback stays open to any signed-in account (notes are private anyway).
-- Not yet covered: photos in articles are in the public `media` bucket,
-  reachable by anyone who has the link.
+- Photos and videos are private too (Dec 2026): the `media` and `video`
+  buckets are not public. Links are `/m/<bucket>/<path>` and go through
+  the site's own function (`functions/m/[[path]].js`), which asks Supabase
+  as the signed-in reader (the `fitr_at` cookie, set in
+  `src/lib/backend.js`). The database (`fitr_media_readable`) hands a
+  file to FIWA accounts, or to anyone when a public story or a Tribunee
+  profile uses it, and only while the site's gate is open.
 
 **Alpha list (Ammar, Dec 2026)**
 - During alpha only Tribunees, supervisors, admins and the accounts on the
@@ -269,6 +293,17 @@ News stories an editor made Public, and the corrections to those stories.
   into a demo build (no Supabase keys); on the real site they come from the
   database, behind its rules.
 - New feedback notes and messages always get their id from the database.
+- Forum posts are at most 2,000 characters of text, checked by the
+  database too.
+- `public/_headers` sends the security headers: no framing by other
+  sites, and a Content-Security-Policy that only allows our own scripts,
+  Supabase, BMKG and Google Fonts. It still allows inline scripts because
+  the engine's HTML uses `onclick="…"` handlers; moving them to
+  `data-act` listeners (a page at a time) would let us drop
+  `'unsafe-inline'`. Add any new outside service to the policy, or it
+  will be blocked. The typing test keeps its own policy. The build
+  (`vite.config.js`) narrows `*.supabase.co` in `dist/_headers` to the
+  site's own project.
 
 **Forum (a feed, not a discussion board)**
 - Only Tribunees can post. Only FIWA accounts read it.
@@ -375,7 +410,8 @@ public user, a non-admin Tribunee, and an admin.
   messages), `drafts` (the Writer's desk's unpublished work, one per writer
   per article), `featured` (front-page picks), `newsTabs` (categories),
   `typing` (Student Challenge scores, one per person), `chat` (Newsroom
-  chat messages), `changes` (the change log).
+  chat messages), `changes` (the change log), `reviews` (stories going
+  through the three checks).
   (`comments` is legacy and wiped.) On Supabase they all live in one table,
   `fitr_records`, reached only through `fitr_list/get/save/remove`.
 - **The permission rules above are enforced in `supabase/schema.sql`.**
@@ -385,8 +421,14 @@ public user, a non-admin Tribunee, and an admin.
 - Emails are kept in the `owner` column and sent only to people allowed to
   see them. A feedback sender's name isn't stored unless they chose to show
   it.
-- Photos and PDFs picked in the editors are uploaded to the `media` bucket;
-  records keep only the link. No base64 in the database.
+- Photos and PDFs picked in the editors are uploaded to the private `media` bucket
+  (links are `/m/media/…`, see FIWA-only above);
+  records keep only the link. No base64 in the database. Videos in stories
+  (MP4, WebM, MOV, up to 50 MB; in their own private `video` bucket; each person uploads at most 5 videos and 60 pictures or PDFs a day) are uploaded the moment they're added
+  (`Store.uploadFile`); `cleanRichHTML` keeps a `<video>` only when it
+  comes from that storage, always with controls and never autoplaying.
+- A story's cover photo is stored whole; `coverAspect` only frames it
+  (`coverOriginal: true` = the photo's own shape, the default).
 - Demo-only schema changes: bump `SCHEMA_VERSION` and add a guarded step in
   `migrateLegacyData()` (`if (current < N)`). On Supabase, migrations and
   seeding don't run in the browser; change data with SQL in `supabase/`.

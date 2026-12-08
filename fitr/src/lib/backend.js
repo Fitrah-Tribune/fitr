@@ -15,6 +15,20 @@ const client = url && key
   ? createClient(url, key, { auth: { flowType: 'pkce', persistSession: true, detectSessionInUrl: true } })
   : null
 
+// Pictures and videos come through /m/… (functions/m), which asks Supabase
+// for them as the signed-in person. An <img> can't send a sign-in header,
+// so the current one is kept in a cookie for that path only (Dec 2026).
+if (client) {
+  const keep = (session) => {
+    const secure = location.protocol === 'https:' ? '; Secure' : ''
+    document.cookie = session?.access_token
+      ? `fitr_at=${session.access_token}; Path=/m; Max-Age=3600; SameSite=Lax${secure}`
+      : `fitr_at=; Path=/m; Max-Age=0; SameSite=Lax${secure}`
+  }
+  client.auth.getSession().then(({ data }) => keep(data.session))
+  client.auth.onAuthStateChange((_e, session) => keep(session))
+}
+
 console.info(client ? '[FITR] Using Supabase' : '[FITR] Demo mode: no Supabase keys in this build')
 // The Edition 5 stories for the in-browser demo. Only a build without
 // Supabase includes them: the site's own copies are in the database, where
