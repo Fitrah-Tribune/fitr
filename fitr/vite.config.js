@@ -18,9 +18,11 @@ export default defineConfig(({ mode }) => {
   const exactSupabase = {
     name: 'fitr-exact-supabase-csp',
     apply: 'build',
+    configResolved(c) { this.outDir = path.resolve(c.root, c.build.outDir) },
     closeBundle() {
-      const file = path.resolve(process.cwd(), 'dist/_headers')
-      if (!origin || !fs.existsSync(file)) return
+      if (!origin) return
+      const file = path.join(this.outDir, '_headers')
+      if (!fs.existsSync(file)) { console.warn(`[fitr] WARNING: ${file} missing, CSP not narrowed`); return }
       const host = new URL(origin).host
       const text = fs.readFileSync(file, 'utf8')
         .replaceAll('wss://*.supabase.co', `wss://${host}`)
