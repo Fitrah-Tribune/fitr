@@ -301,7 +301,9 @@ News stories an editor made Public, and the corrections to those stories.
   the engine's HTML uses `onclick="…"` handlers; moving them to
   `data-act` listeners (a page at a time) would let us drop
   `'unsafe-inline'`. Add any new outside service to the policy, or it
-  will be blocked. The typing test keeps its own policy.
+  will be blocked. The typing test keeps its own policy. The build
+  (`vite.config.js`) narrows `*.supabase.co` in `dist/_headers` to the
+  site's own project.
 
 **Forum (a feed, not a discussion board)**
 - Only Tribunees can post. Only FIWA accounts read it.

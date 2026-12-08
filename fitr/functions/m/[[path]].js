@@ -31,8 +31,10 @@ export async function onRequestGet({ request, params, env }) {
   for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
     const v = res.headers.get(h); if (v) out.set(h, v);
   }
-  // Each viewer's own browser may keep it; shared caches may not.
-  out.set('cache-control', 'private, max-age=3600');
+  // Files fetched with someone's sign-in may be FIWA-only: don't keep them,
+  // so the next person on a shared Chromebook can't see them after sign-out.
+  // Guest-readable files may stay in the viewer's own browser for an hour.
+  out.set('cache-control', token ? 'private, no-store' : 'private, max-age=3600');
   out.set('x-content-type-options', 'nosniff');
   out.set('content-security-policy', "default-src 'none'; sandbox");
   return new Response(res.body, { status: res.status, headers: out });
