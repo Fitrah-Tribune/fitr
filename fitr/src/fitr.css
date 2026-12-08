@@ -3681,12 +3681,9 @@ footer.tribune-footer { margin-top: 0.5rem; }
 .rte-shell .rte-editor > :first-child, .article-body > :first-child,
 .fp-text > :first-child, .tp-bio > :first-child { margin-top: 0; }
 .rte-shell .rte-editor > :last-child, .fp-text > :last-child, .tp-bio > :last-child { margin-bottom: 0; }
-/* Bios are short, so their paragraphs sit closer than an article's
-   (Ammar, 19 Nov: the profile bio's gaps looked too big). The bio editor
-   matches the profile, so what a Tribunee types is what readers see. */
-.tp-bio, #tr-bio-editor .rte-shell .rte-editor { line-height: 1.55; }
+/* The bio editor and the profile bio use the same spacing as every other
+   writing box (Ammar, Dec 2026: the tighter bio gaps looked off). */
 #tr-bio-editor .rte-shell .rte-editor { --rte-base: 1.1rem; font-size: 1.1rem; }
-.tp-bio p, #tr-bio-editor .rte-shell .rte-editor p { margin: 0 0 0.5em; }
 .tp-bio > :last-child, #tr-bio-editor .rte-shell .rte-editor > :last-child { margin-bottom: 0; }
 
 /* ── Supervisors' named role in the top band (Nov 2026) ── */
@@ -3914,3 +3911,130 @@ body.site-closed .tabs, body.site-closed .edit-banner { display: none !important
 .fc-blocked p { font-family: var(--article); font-size: 1.05rem; line-height: 1.55; color: var(--ink-soft); margin: 0 0 0.5rem; }
 .fc-blocked p b { color: var(--navy); }
 .fc-blocked .fc-blocked-note { font-family: var(--ui); font-size: 0.8rem; color: var(--ink-muted); margin: 0; }
+
+/* A Tribunee's name in the top band opens their own profile (Dec 2026). */
+.user-name-link { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.user-name-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* ============ THE WRITER'S DESK, POLISHED (Dec 2026) ============ */
+.desk { --desk-nav: 51px; --desk-bar-h: 59px; }
+.desk-bar { position: sticky; top: var(--desk-nav); z-index: 30; min-height: var(--desk-bar-h); box-shadow: 0 2px 8px rgba(15,33,56,0.18); }
+.desk-body .rte-toolbar { top: calc(var(--desk-nav) + var(--desk-bar-h)); }
+.desk-panel { top: calc(var(--desk-nav) + var(--desk-bar-h) + 12px); max-height: calc(100vh - var(--desk-nav) - var(--desk-bar-h) - 24px); }
+@media (max-width: 900px) { .desk-bar { position: static; } }
+.desk-status {
+  border: 1px solid rgba(235,223,196,0.3); border-radius: 999px;
+  padding: 0.15rem 0.65rem; font-size: 0.74rem; letter-spacing: 0.02em;
+}
+.desk-status-returned { border-color: #f0a090; color: #f6c2b6; }
+.desk-flow {
+  display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+  max-width: 1160px; margin: 1rem auto 0; padding: 0 1rem;
+  font-family: var(--ui); font-size: 0.8rem; color: var(--ink-muted);
+}
+.desk-note {
+  max-width: 800px; margin: 1rem auto 0; padding: 0.9rem 1.1rem;
+  background: #f8e3dc; border-left: 3px solid #c0392b;
+  font-family: var(--ui); font-size: 0.86rem; color: var(--ink);
+}
+.desk-note p { font-family: var(--article); font-size: 1.05rem; line-height: 1.55; margin: 0.4rem 0 0; white-space: pre-wrap; }
+.desk-page { border-radius: 2px; }
+.desk-panel { border-radius: 2px; box-shadow: 0 1px 3px rgba(15,33,56,0.06); }
+.desk-panel h2 { margin-bottom: 0.4rem; }
+.desk-group-label {
+  font-family: var(--ui); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--gold-deep);
+  border-top: 1px solid var(--rule-soft); padding-top: 0.9rem; margin: 1rem 0 0.6rem;
+}
+.desk-panel h2 + .desk-group-label { border-top: none; padding-top: 0.2rem; margin-top: 0.4rem; }
+.desk-shapes button { font-size: 0.76rem; padding: 0.5rem 0.2rem; }
+.desk-page .desk-cover:not(:has(img)) {
+  border: 2px dashed var(--rule); background: var(--paper-lift);
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.desk-page .desk-cover:not(:has(img)):hover, .desk-page .desk-cover.drag { border-color: var(--gold); background: #f8efd9; }
+.desk-cover-empty { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; font-family: var(--ui); color: var(--ink-muted); text-align: center; padding: 1rem; }
+.desk-cover-empty svg { width: 34px; height: 34px; fill: var(--rule); }
+.desk-cover-empty b { color: var(--ink-soft); font-weight: 600; font-size: 0.95rem; }
+.desk-cover-empty span { font-size: 0.78rem; }
+.desk-headline:focus, .desk-deck:focus { background: rgba(192,142,58,0.06); box-shadow: 0 0 0 6px rgba(192,142,58,0.06); }
+
+/* Videos in stories (Dec 2026). */
+.rte-editor video.rte-video, .article-body video, .rv-story video {
+  display: block; width: 100%; max-height: 70vh; background: #000; margin: 0.6rem 0; border-radius: 2px;
+}
+
+/* ============ CHECKS: Editors → CAE → Advisor (Dec 2026) ============ */
+.btn-checks { position: relative; }
+.checks-count {
+  display: inline-block; min-width: 1.2em; margin-left: 0.4rem; padding: 0 0.3rem;
+  background: var(--gold-bright); color: var(--navy-deep); border-radius: 999px;
+  font-size: 0.7rem; font-weight: 700; line-height: 1.5; text-align: center;
+}
+.rv-flow { display: flex; list-style: none; margin: 0; padding: 0; gap: 0; font-family: var(--ui); font-size: 0.74rem; font-weight: 600; }
+.rv-flow li {
+  padding: 0.25rem 0.7rem 0.25rem 1rem; background: var(--paper-deep); color: var(--ink-muted);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%, 8px 50%);
+  margin-right: -4px;
+}
+.rv-flow li:first-child { padding-left: 0.7rem; clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%); }
+.rv-flow li.done { background: #3e7a4a; color: #fff; }
+.rv-flow li.now { background: var(--navy); color: var(--paper-lift); }
+.rv-flow li.back { background: #c0392b; color: #fff; }
+.rv-flow li.back ~ li.back, .rv-flow li.back:not(:first-child) { background: var(--paper-deep); color: var(--ink-muted); }
+.rv-page { max-width: 1100px; margin: 0 auto; padding: 1rem 0 3rem; }
+.rv-head h1 { font-family: var(--headline); font-weight: 700; font-size: 2rem; margin: 0 0 0.4rem; }
+.rv-head p { font-family: var(--article); font-size: 1.08rem; line-height: 1.55; color: var(--ink-soft); max-width: 46em; margin: 0 0 1rem; }
+.rv-group { margin-top: 1.6rem; }
+.rv-group h2 {
+  font-family: var(--ui); font-size: 0.74rem; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--gold-deep); border-bottom: 1px solid var(--rule); padding-bottom: 0.4rem; margin: 0 0 0.2rem;
+}
+.rv-group h2 span { color: var(--ink-muted); margin-left: 0.4rem; }
+.rv-empty { font-family: var(--article); color: var(--ink-muted); font-style: italic; margin: 0.6rem 0; }
+.rv-row {
+  display: flex; align-items: center; gap: 0.8rem; padding: 0.75rem 0.4rem;
+  border-bottom: 1px solid var(--rule-soft); cursor: pointer; color: inherit; text-decoration: none;
+}
+.rv-row:hover { background: var(--paper-lift); }
+.rv-row.rv-yours { border-left: 3px solid var(--gold); padding-left: 0.7rem; }
+.rv-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+.rv-row-title { font-family: var(--headline); font-weight: 700; font-size: 1.05rem; color: var(--ink); }
+.rv-row-meta { font-family: var(--ui); font-size: 0.76rem; color: var(--ink-muted); }
+.rv-badge { font-family: var(--ui); font-size: 0.7rem; font-weight: 600; padding: 0.15rem 0.55rem; border: 1px solid var(--rule); white-space: nowrap; color: var(--ink-soft); }
+.rv-badge.yours { background: var(--gold-soft); border-color: var(--gold); color: var(--navy-deep); }
+.rv-badge.stage-returned { border-color: #c0392b; color: #c0392b; }
+.rv-badge.stage-published { border-color: #3e7a4a; color: #3e7a4a; }
+.rv-done { opacity: 0.85; }
+.rv-bar {
+  display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+  background: var(--paper-lift); border: 1px solid var(--rule); padding: 0.8rem 1rem; margin: 0.8rem 0 0.6rem;
+}
+.rv-where { font-family: var(--ui); font-size: 0.84rem; color: var(--ink-soft); }
+.rv-actions { margin-left: auto; display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.rv-own { font-family: var(--ui); font-size: 0.82rem; color: var(--ink-muted); margin: 0 0 0.6rem; }
+.rv-layout { display: flex; gap: 2rem; align-items: flex-start; }
+.rv-story { flex: 1; min-width: 0; background: var(--paper); box-shadow: 0 1px 3px rgba(15,33,56,0.1); padding: 2.4rem 2.8rem 3rem; }
+.rv-story .ar-title { font-family: var(--headline); font-weight: 700; font-size: clamp(1.7rem, 3.5vw, 2.4rem); line-height: 1.15; margin: 0.5rem 0; }
+.rv-story .ar-deck { font-family: var(--article); font-style: italic; font-size: 1.25rem; line-height: 1.4; color: var(--ink-soft); margin: 0 0 1rem; }
+.rv-story .ar-kicker { font-family: var(--ui); font-size: 0.74rem; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--gold); }
+.rv-byline { font-family: var(--ui); font-size: 0.86rem; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 0.55rem 0; margin-bottom: 1.2rem; }
+.rv-story .article-body { font-family: var(--article); font-size: 1.12rem; }
+.rv-log { flex: 0 0 290px; position: sticky; top: 70px; }
+.rv-log h2 { font-family: var(--ui); font-size: 0.74rem; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold-deep); margin: 0 0 0.6rem; }
+.rv-log ol { list-style: none; margin: 0; padding: 0 0 0 0.9rem; border-left: 2px solid var(--rule); }
+.rv-log li { position: relative; font-family: var(--ui); font-size: 0.82rem; color: var(--ink-soft); padding: 0 0 0.9rem; }
+.rv-log li::before { content: ''; position: absolute; left: calc(-0.9rem - 6px); top: 0.3rem; width: 10px; height: 10px; border-radius: 50%; background: var(--rule); }
+.rv-log li.rv-log-approved::before { background: #3e7a4a; }
+.rv-log li.rv-log-returned::before { background: #c0392b; }
+.rv-log li.rv-log-sent::before { background: var(--navy); }
+.rv-log .rv-title { font-size: 0.7rem; border: 1px solid var(--gold); color: var(--gold-deep); padding: 0 0.3rem; }
+.rv-log time { display: block; font-size: 0.72rem; color: var(--ink-muted); }
+.rv-log p { font-family: var(--article); font-size: 0.98rem; line-height: 1.5; margin: 0.3rem 0 0; color: var(--ink); white-space: pre-wrap; }
+@media (max-width: 900px) {
+  .rv-layout { flex-direction: column; }
+  .rv-log { position: static; flex: none; width: 100%; }
+  .rv-story { padding: 1.4rem 1rem 2rem; }
+  .rv-actions { margin-left: 0; width: 100%; }
+}

@@ -10,6 +10,7 @@ import About from './pages/About'
 import Article from './pages/Article'
 import Tribunee from './pages/Tribunee'
 import Write from './pages/Write'
+import Review from './pages/Review'
 import More from './pages/More'
 import TypingTest from './pages/TypingTest'
 import Changes from './pages/Changes'
@@ -45,6 +46,8 @@ export default function App() {
           <Route path="tribunee/:id" element={<Tribunee />} />
           <Route path="write" element={<Write />} />
           <Route path="write/:id" element={<Write />} />
+          <Route path="review" element={<Review />} />
+          <Route path="review/:id" element={<Review />} />
           <Route path="more" element={<More />} />
           <Route path="more/typing" element={<TypingTest />} />
           {/* The chat lives in the Newsroom tab (Feedback & Corrections for readers). */}
