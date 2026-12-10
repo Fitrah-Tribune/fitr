@@ -273,6 +273,15 @@ News stories an editor made Public, and the corrections to those stories.
   09:30–10:00, 12:30–14:10, 15:30–17:50 and 20:00–21:00 Jakarta time, and
   everyone but supervisors and admins sees the closed screen outside them
   (`components/Closed.jsx`).
+- After alpha (Ammar, Dec 2026) the site is for FIWA's **ikhwan** sector:
+  the `readers` list holds the ikhwan accounts (from the student.ikhwan
+  group export, `ikhwan-readers.sql` in the project files). Accounts on
+  the list with `sector: 'akhwat'` are kept out with a "Support for the
+  other sector is still being built" screen (gate `sector`); anyone on
+  neither list sees "This account isn't on our list yet". An unknown
+  account stays out until it is added.
+- `phase` (alpha|release) in `settings/site` only changes what the closed
+  screen says.
 - Both are switches in `settings/site` (`gate`: readers|open, `hours`),
   enforced in the database (`fitr_gate()`, checked by every read, write
   and the editions files). No record = alpha list, hours off.
