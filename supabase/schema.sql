@@ -336,6 +336,7 @@ begin
         select * into c from public.fitr_records where coll = 'articles' and id = r.data ->> 'articleId';
         if not found or not public.fitr_article_allfiwa(c.data) then return null; end if;
       when 'newsTabs' then null;
+      when 'settings' then if r.id is distinct from 'sections' then return null; end if;
       else return null;
     end case;
   end if;
@@ -450,7 +451,7 @@ language sql stable security definer set search_path = public as $$
   select v from (
     select public.fitr_view(r) as v from public.fitr_records r
     where r.coll = fitr_list.coll and (public.fitr_gate() = ''
-      or (public.fitr_sector_reader() and r.coll in ('articles', 'corrections', 'featured', 'newsTabs')))
+      or (public.fitr_sector_reader() and r.coll in ('articles', 'corrections', 'featured', 'newsTabs', 'settings')))
   ) s where v is not null
 $$;
 
@@ -458,7 +459,7 @@ create or replace function public.fitr_get(coll text, id text) returns jsonb
 language sql stable security definer set search_path = public as $$
   select public.fitr_view(r) from public.fitr_records r
   where r.coll = fitr_get.coll and r.id = fitr_get.id and (public.fitr_gate() = ''
-    or (public.fitr_sector_reader() and r.coll in ('articles', 'corrections', 'featured', 'newsTabs')))
+    or (public.fitr_sector_reader() and r.coll in ('articles', 'corrections', 'featured', 'newsTabs', 'settings')))
 $$;
 
 -- ── Write ─────────────────────────────────────────────────────────────
@@ -655,13 +656,25 @@ begin
       if not admin then raise exception 'Only admins can change the allowlist'; end if;
       if owner_ is null then raise exception 'An allowlist entry needs an email'; end if;
 
-    when 'readers', 'settings', 'blocks' then
+    when 'settings' then
+      if rid = 'sections' then
+        -- Section names the Editors can change (Ammar, Dec 2026): only
+        -- Literature's; Internal and External News stay fixed.
+        if not public.fitr_can_review('editors') then raise exception 'Only Editors can rename a section'; end if;
+        data_ := jsonb_build_object('literature', left(btrim(coalesce(data_ ->> 'literature', '')), 40));
+        if data_ ->> 'literature' = '' then raise exception 'The section needs a name'; end if;
+        if data_ ->> 'literature' ~ '[<>]' then raise exception 'That name can''t be used'; end if;
+      else
+        if not admin then raise exception 'Only admins can change who opens the site'; end if;
+        if rid is distinct from 'site' then raise exception 'Unknown setting'; end if;
+      end if;
+
+    when 'readers', 'blocks' then
       if not admin then raise exception 'Only admins can change who opens the site'; end if;
       if coll = 'readers' then
         owner_ := nullif(lower(trim(coalesce(item ->> 'email', ''))), '');
         if owner_ is null or owner_ not like '%@fiwa.sch.id' then raise exception 'A reader needs a FIWA email'; end if;
       end if;
-      if coll = 'settings' and rid is distinct from 'site' then raise exception 'Unknown setting'; end if;
 
     when 'reviews' then
       -- A story on its way to the site (Ammar, Dec 2026): the writer sends

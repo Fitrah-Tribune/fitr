@@ -1065,7 +1065,7 @@ const Editor = {
                   <option value="" ${a.audience !== 'all' ? 'selected' : ''}>Ikhwan only</option>
                   <option value="all" ${a.audience === 'all' ? 'selected' : ''}>All FIWA</option>
                 </select>
-                <div class="field-hint" id="art-audience-hint">All FIWA lets the akhwat read this story too. Literature and External News only.</div>
+                <div class="field-hint" id="art-audience-hint">All FIWA lets the akhwat read this story too. ${escapeHtml(sectionLabel('literature'))} and External News only.</div>
               </div>
               <div class="field">
                 <label>Language</label>
@@ -2130,11 +2130,16 @@ const Editor = {
   manageTabs() {
     const sectionOptions = (cur) =>
       NEWS_SECTIONS.map(x => `<option value="${x.id}" ${cur === x.id ? 'selected' : ''}>${x.label}</option>`).join('');
-    Store.list('newsTabs').then(tabs => {
+    Promise.all([Store.list('newsTabs'), Auth.isEditor()]).then(([tabs, editor]) => {
       Modal.open({
         title: 'Manage News Categories',
         body: `
-          <div class="field-hint" style="margin-bottom: 1rem;">Each category sits inside Internal or External News (e.g. Internal News → Construction, External News → Sports).</div>
+          ${editor ? `<div class="field" style="margin-bottom: 1rem;">
+            <label for="sec-lit-name">Name of the ${escapeHtml(sectionLabel('literature'))} section</label>
+            <input type="text" id="sec-lit-name" maxlength="40" value="${escapeHtml(sectionLabel('literature'))}" />
+            <div class="field-hint">Editors can rename this section. Internal News and External News keep their names.</div>
+          </div>` : ''}
+          <div class="field-hint" style="margin-bottom: 1rem;">Each category sits inside one section (e.g. Internal News → Construction, External News → Sports, ${escapeHtml(sectionLabel('literature'))} → Poetry).</div>
           <div id="tab-list">
             ${tabs.map(t => `
               <div class="field" style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.5rem; align-items: end;" data-tab-id="${t.id}">
@@ -2185,6 +2190,15 @@ const Editor = {
 
   async saveTabs() {
     if (!(await Auth.isTribunee())) { toast('Only Tribunees can change categories', 'error'); return; }
+    const litInput = $('#sec-lit-name');
+    const litName = litInput ? litInput.value.trim() : '';
+    if (litInput && litName !== sectionLabel('literature')) {
+      if (!litName) { toast('The section needs a name', 'error'); return; }
+      if (!(await Auth.isEditor())) { toast('Only Editors can rename a section', 'error'); return; }
+      try { await Store.save('settings', { id: 'sections', literature: litName.slice(0, 40) }); }
+      catch (e) { toast(e.message || 'Could not rename the section', 'error'); return; }
+      await loadSectionNames();
+    }
     const rows = $$('#tab-list > .field');
     for (const row of rows) {
       const id = row.dataset.tabId;
@@ -2361,6 +2375,15 @@ const DESK_SHAPES = [
 // A cover's frame: its shape, and never taller than most of the screen
 // (an upright photo kept "as uploaded" is narrower instead).
 const coverFrame = (r) => `aspect-ratio: ${r}; max-width: min(100%, calc(75vh * ${r})); margin-left: auto; margin-right: auto;`;
+// The Editors can rename Literature (Ammar, Dec 2026); its name is kept
+// in settings/sections. Internal and External News keep their names.
+async function loadSectionNames() {
+  try {
+    const rec = await Store.get('settings', 'sections');
+    const lit = NEWS_SECTIONS.find(x => x.id === 'literature');
+    if (rec && typeof rec.literature === 'string' && rec.literature.trim()) lit.label = rec.literature.trim().slice(0, 40);
+  } catch (e) { /* keep the default name */ }
+}
 const sectionLabel = (id) => NEWS_SECTIONS.find(x => x.id === id)?.label || '';
 
 /* Who can read a story (Ammar, Nov 2026, after the Mudir's concern about
@@ -6230,7 +6253,7 @@ const CHANGELOG_SEED = [
   "date": "2026-12-10",
   "audience": "tribunees",
   "title": "Literature, and stories for all of FIWA",
-  "body": "You can now write for the new Literature section. On the Writer's desk, Readers sets who a Literature or External News story is for: Ikhwan only (the default) or All FIWA, which lets the akhwat read it too once that's switched on. Internal News always stays ikhwan only."
+  "body": "You can now write for the new Literature section. On the Writer's desk, Readers sets who a Literature or External News story is for: Ikhwan only (the default) or All FIWA, which lets the akhwat read it too once that's switched on. Internal News always stays ikhwan only. Editors can rename the Literature section and its categories in Manage categories."
  },
  {
   "id": "chg-2026-12-10-allfiwa-staff",
@@ -6834,6 +6857,7 @@ const ready = (async () => {
     await seedIfEmpty();
   }
   await Auth.refresh();
+  await loadSectionNames();
 
   // React unmounts pages it isn't showing. Any render() for a page that is
   // not on screen (e.g. the forum refreshing the home preview) is a no-op,

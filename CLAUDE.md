@@ -135,7 +135,7 @@ required. There are only two tiers: section, then category. Each category
 belongs to exactly one section, and an article's category is optional.
 There are no sub-categories (removed Oct 2026). Defaults: Internal News →
 Construction, Sports; External News → Science & Technology, World, Indonesia,
-Sports; Literature → Islamic Rulings, Essays, Poetry, Short Stories. Editors add more in "Manage categories". The website is the Tribune's main outlet, not a mirror of
+Sports; Literature → Islamic Rulings, Essays, Poetry, Short Stories. Editors add more in "Manage categories". Editors can also rename the Literature section itself there (its name is in `settings/sections`, set by `fitr_save`; Internal and External News keep their names). The website is the Tribune's main outlet, not a mirror of
 the printed editions, so don't describe articles as "from the latest
 edition" (decided by Ammar, Oct 2026).
 

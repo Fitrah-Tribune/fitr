@@ -588,6 +588,22 @@ check('akhwat account cannot see other pictures', qt(AKH, "select public.fitr_me
 check('ikhwan reader still sees everything', 'af-ext' in ids(TESTER,'articles') and 'af-int' in ids(TESTER,'articles'))
 check('admin marking Internal News as All FIWA is undone', save(ADMIN,'articles',{'id':'af-int','title':'Internal','section':'internal','audience':'all'})[0]
       and raw("select coalesce(data->>'audience','') from public.fitr_records where coll='articles' and id='af-int'")[1]=='')
+# The Editors can rename Literature (Dec 2026); nobody else, and nothing else in settings.
+def sv(who, item): return qt(who, f"select public.fitr_save('settings', $j${json.dumps(item)}$j$::jsonb)", '2026-12-07 09:45')
+check('an Editor can rename Literature', sv(ED,{'id':'sections','literature':'  Literature & Rulings  '})[0])
+check('the new name is kept, trimmed', raw("select data->>'literature' from public.fitr_records where coll='settings' and id='sections'")[1]=='Literature & Rulings')
+check('the name is all that is kept', raw("select data ? 'gate' from public.fitr_records where coll='settings' and id='sections'")[1]=='f'
+      and sv(ED,{'id':'sections','literature':'Lit','gate':'open'})[0]
+      and raw("select data ? 'gate' from public.fitr_records where coll='settings' and id='sections'")[1]=='f')
+check('a Tribunee who is not an Editor cannot rename it', not sv(KHAL,{'id':'sections','literature':'Mine'})[0])
+check('a supervisor cannot rename it', not sv(SUP,{'id':'sections','literature':'Mine'})[0])
+check('a reader cannot rename it', not sv(FIWA,{'id':'sections','literature':'Mine'})[0])
+check('an empty name is refused', not sv(ED,{'id':'sections','literature':'  '})[0])
+check('a name with markup is refused', not sv(ED,{'id':'sections','literature':'<b>x</b>'})[0])
+check('an Editor still cannot change the site settings', not sv(ED,{'id':'site','gate':'open'})[0])
+check('another setting cannot be made', not sv(ADMIN,{'id':'other','x':1})[0])
+check('akhwat account reads the section name', 'sections' in ids(AKH,'settings') and 'site' not in ids(AKH,'settings'), ids(AKH,'settings'))
+raw("delete from public.fitr_records where coll='settings' and id='sections'")
 raw("""update public.fitr_records set data = data - 'allFiwa' where coll='settings' and id='site'""")
 raw("delete from public.fitr_records where id in ('af-lit','af-int','af-ext','af-cor','af-cor2')")
 raw("delete from public.fitr_records where coll='readers' and id='rdr-akh'")
