@@ -561,6 +561,35 @@ check('akhwat account sees the other-sector screen', gate(AKH)=='sector' and cou
 check('akhwat account cannot write', not qt(AKH, "select public.fitr_save('cases', '{\"kind\":\"tip\"}'::jsonb)", '2026-12-07 09:45')[0])
 ok,out = qt(AKH, "select public.fitr_access() ->> 'phase'", '2026-12-07 09:45')
 check('the closed screen is told the phase (alpha by default)', ok and out=='alpha', out)
+# "All FIWA" stories (Dec 2026): akhwat accounts read only shared Literature/External stories, once switched on.
+raw("""insert into public.fitr_records (coll,id,owner,data) values
+ ('articles','af-lit',null,'{"title":"Rulings 1","section":"literature","audience":"all","body":"<img src=\\"/m/media/af/shared.jpg\\">"}'),
+ ('articles','af-int',null,'{"title":"Internal","section":"internal","audience":"all","visibility":"fiwa","body":"<img src=\\"/m/media/af/internal.jpg\\">"}'),
+ ('articles','af-ext',null,'{"title":"External","section":"external","visibility":"fiwa"}'),
+ ('corrections','af-cor',null,'{"articleId":"af-lit","note":"fixed"}'),
+ ('corrections','af-cor2',null,'{"articleId":"af-ext","note":"fixed"}')""")
+def ids(who, coll, at='2026-12-07 09:45'):
+    ok,out = qt(who, f"select string_agg(v->>'id', ',' order by v->>'id') from public.fitr_list('{coll}') v", at)
+    return out if ok else 'ERR '+out
+check('All FIWA off: akhwat account reads nothing', count(AKH,'articles')==0)
+raw("""update public.fitr_records set data = data || '{"allFiwa": true}' where coll='settings' and id='site'""")
+check('All FIWA on: akhwat account still sees the closed gate', gate(AKH)=='sector')
+ok,out = qt(AKH, "select public.fitr_access() ->> 'allFiwa'", '2026-12-07 09:45')
+check('the site is told to show the All FIWA view', ok and out=='true', out)
+check('akhwat account reads only the shared story', ids(AKH,'articles')=='af-lit', ids(AKH,'articles'))
+check('Internal News is never shared, even if marked', 'af-int' not in ids(AKH,'articles'))
+check('akhwat account sees corrections to shared stories only', ids(AKH,'corrections')=='af-cor', ids(AKH,'corrections'))
+check('akhwat account reads no forum, profiles or editions', count(AKH,'threads')==0 and count(AKH,'tribunees')==0 and count(AKH,'editions')==0)
+check('akhwat account can open a shared story directly', qt(AKH, "select public.fitr_get('articles','af-lit') ->> 'title'", '2026-12-07 09:45')[1]=='Rulings 1')
+check('akhwat account cannot open another story directly', qt(AKH, "select public.fitr_get('articles','af-ext')", '2026-12-07 09:45')[1]=='')
+check('akhwat account still cannot write', not qt(AKH, "select public.fitr_save('cases', '{\"kind\":\"tip\"}'::jsonb)", '2026-12-07 09:45')[0])
+check('akhwat account sees pictures in shared stories', qt(AKH, "select public.fitr_media_readable('media','af/shared.jpg')", '2026-12-07 09:45')[1]=='t')
+check('akhwat account cannot see other pictures', qt(AKH, "select public.fitr_media_readable('media','af/internal.jpg')", '2026-12-07 09:45')[1]=='f')
+check('ikhwan reader still sees everything', 'af-ext' in ids(TESTER,'articles') and 'af-int' in ids(TESTER,'articles'))
+check('admin marking Internal News as All FIWA is undone', save(ADMIN,'articles',{'id':'af-int','title':'Internal','section':'internal','audience':'all'})[0]
+      and raw("select coalesce(data->>'audience','') from public.fitr_records where coll='articles' and id='af-int'")[1]=='')
+raw("""update public.fitr_records set data = data - 'allFiwa' where coll='settings' and id='site'""")
+raw("delete from public.fitr_records where id in ('af-lit','af-int','af-ext','af-cor','af-cor2')")
 raw("delete from public.fitr_records where coll='readers' and id='rdr-akh'")
 for at, open_ in [('2026-12-07 09:29','hours'),('2026-12-07 09:30',''),('2026-12-07 09:59',''),('2026-12-07 10:00','hours'),
                   ('2026-12-07 12:30',''),('2026-12-07 14:09',''),('2026-12-07 14:10','hours'),('2026-12-07 15:30',''),

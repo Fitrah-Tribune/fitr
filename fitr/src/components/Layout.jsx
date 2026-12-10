@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, Outlet } from 'react-router-dom'
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import Masthead from './Masthead'
 import Mark from './Mark'
 import Closed from './Closed'
@@ -28,8 +28,14 @@ export default function Layout() {
     window.addEventListener('fitr:user', check)
     return () => { live = false; clearInterval(timer); window.removeEventListener('fitr:user', check) }
   }, [])
-  const shut = !!(access && access.gate)
+  // An akhwat account while "All FIWA" stories are on (Dec 2026): it reads
+  // the News page and the stories shared with all of FIWA, nothing else.
+  const sector = !!(access && access.gate === 'sector' && access.allFiwa)
+  const shut = !!(access && access.gate) && !sector
+  const { pathname } = useLocation()
+  const sectorOk = pathname === '/news' || pathname.startsWith('/article/')
   useEffect(() => { document.body.classList.toggle('site-closed', shut) }, [shut])
+  useEffect(() => { document.body.classList.toggle('sector-reader', sector) }, [sector])
   const F = () => window.FITR
   const today = new Date().toLocaleDateString('en-GB', {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
@@ -60,7 +66,17 @@ export default function Layout() {
       </nav>
 
       <div className="page-shell">
-        {shut ? <Closed access={access} /> : <Outlet />}
+        {shut ? <Closed access={access} />
+          : sector && !sectorOk ? <Navigate to="/news" replace />
+          : <>
+              {sector && (
+                <p className="sector-note">
+                  You’re reading the stories Fitrah Tribune shares with all of FIWA.
+                  The rest of the site is for the ikhwan sector for now.
+                </p>
+              )}
+              <Outlet />
+            </>}
       </div>
 
       <footer className="tribune-footer">

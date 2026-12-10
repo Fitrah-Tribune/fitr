@@ -4038,3 +4038,13 @@ body.site-closed .tabs, body.site-closed .edit-banner { display: none !important
   .rv-story { padding: 1.4rem 1rem 2rem; }
   .rv-actions { margin-left: 0; width: 100%; }
 }
+
+/* ── "All FIWA" readers (Dec 2026): an akhwat account sees the News page
+   and the shared stories only ───────────────────────────────────────── */
+body.sector-reader .tabs-list .tab-btn:not([data-page="news"]),
+body.sector-reader .tribune-footer .footer-col,
+body.sector-reader #tabs-user .btn-write { display: none; }
+.sector-note {
+  font-family: var(--article); font-style: italic; color: var(--ink-soft);
+  text-align: center; margin: 16px auto 0; padding: 0 16px; max-width: 680px;
+}

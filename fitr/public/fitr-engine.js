@@ -275,7 +275,8 @@ async function demoAccess() {
   }
   const block = d._read('blocks').find(b => (b.email || '').toLowerCase() === email && b.until > Date.now());
   const phase = settings.phase === 'release' ? 'release' : 'alpha';
-  return { gate, signedIn: !!email, hoursOn: settings.hours !== false, phase, now, notesBlockedUntil: block ? block.until : null };
+  const allFiwa = gate === 'sector' && !!settings.allFiwa;
+  return { gate, signedIn: !!email, hoursOn: settings.hours !== false, phase, allFiwa, now, notesBlockedUntil: block ? block.until : null };
 }
 
 const Store = {
@@ -302,9 +303,12 @@ const Store = {
   // but starts open to everyone at any hour.
   async access() {
     const d = await pickDriver;
-    if (d === supabaseDriver) return await d._rpc('fitr_access', {});
-    return demoAccess();
+    const acc = d === supabaseDriver ? await d._rpc('fitr_access', {}) : await demoAccess();
+    // An akhwat account reading the "All FIWA" stories (Dec 2026).
+    this.sectorReader = !!(acc && acc.gate === 'sector' && acc.allFiwa);
+    return acc;
   },
+  sectorReader: false,
   // The demo has no private files, so a "private:" path gives nothing there.
   async fileUrl(path) {
     const d = await pickDriver;
@@ -1056,6 +1060,14 @@ const Editor = {
                 <div class="field-hint" id="art-visibility-hint">Internal News is always FIWA only.</div>
               </div>
               <div class="field">
+                <label>Readers</label>
+                <select id="art-audience">
+                  <option value="" ${a.audience !== 'all' ? 'selected' : ''}>Ikhwan only</option>
+                  <option value="all" ${a.audience === 'all' ? 'selected' : ''}>All FIWA</option>
+                </select>
+                <div class="field-hint" id="art-audience-hint">All FIWA lets the akhwat read this story too. Literature and External News only.</div>
+              </div>
+              <div class="field">
                 <label>Language</label>
                 <select id="art-lang">
                   <option value="en" ${(a.lang || 'en') === 'en' ? 'selected' : ''}>English</option>
@@ -1142,7 +1154,7 @@ const Editor = {
     const tabsAll = await Store.list('newsTabs');
     const drawKicker = () => {
       const tabLabel = tabsAll.find(t => t.id === $('#art-tab').value)?.label || '';
-      $('#desk-kicker').textContent = articleKicker({ section: $('#art-section').value, tabLabel, visibility: $('#art-visibility').value }, { fiwaLabel: 'FIWA-only' });
+      $('#desk-kicker').textContent = articleKicker({ section: $('#art-section').value, tabLabel, visibility: $('#art-visibility').value, audience: $('#art-audience').value }, { fiwaLabel: 'FIWA-only' });
     };
     const coverPreview = $('#cover-preview');
     const syncCaption = () => { $('#art-cover-caption').style.display = articleState.coverImage ? '' : 'none'; };
@@ -1178,11 +1190,17 @@ const Editor = {
       if (internal) visSelect.value = 'fiwa';
       visSelect.querySelector('option[value="public"]').disabled = internal;
       $('#art-visibility-hint').style.display = internal ? '' : 'none';
+      // Internal News is never shared with all of FIWA.
+      const aud = $('#art-audience');
+      const shareable = canShareAllFiwa(sectionSelect.value);
+      if (!shareable) aud.value = '';
+      aud.querySelector('option[value="all"]').disabled = !shareable;
     };
     lockVisibility();
     sectionSelect.onchange = () => { refreshTabs(); lockVisibility(); drawKicker(); };
     tabSelect.onchange = drawKicker;
     $('#art-visibility').onchange = drawKicker;
+    $('#art-audience').onchange = drawKicker;
 
     // Cover photo: the whole photo is stored, and its shape on the page is
     // only how it is framed (Ammar, Dec 2026: simpler, and switchable).
@@ -1314,7 +1332,7 @@ const Editor = {
       title: $('#art-title').value, deck: $('#art-deck').value,
       body: mount.getHTML(), author: $('#art-author').value,
       section: $('#art-section').value, tab: $('#art-tab').value,
-      visibility: $('#art-visibility').value, lang: $('#art-lang').value,
+      visibility: $('#art-visibility').value, audience: $('#art-audience').value, lang: $('#art-lang').value,
       edition: $('#art-edition').value ? parseInt($('#art-edition').value, 10) : null,
       coverImage: articleState.coverImage, coverAspect: articleState.coverAspect,
       coverFit: 'crop', coverOriginal: !!articleState.coverOriginal,
@@ -1405,6 +1423,7 @@ const Editor = {
       title: f.title.trim(), deck: f.deck.trim(), body: f.body, author: f.author.trim(),
       section: f.section, tab: f.tab, subtab: '',
       visibility: f.section === 'external' ? f.visibility : 'fiwa',
+      audience: canShareAllFiwa(f.section) && f.audience === 'all' ? 'all' : '',
       lang: f.lang, edition: f.edition,
       coverImage: f.coverImage || null,
       coverAspect: parseAspect(f.coverAspect, 16/9), coverFit: 'crop', coverOriginal: !!f.coverOriginal,
@@ -2316,13 +2335,21 @@ const Editor = {
    ARTICLE LIST HELPERS (apply tier filtering)
    ===================================================================== */
 
-/* Every article belongs to one of two permanent sections. Categories
+/* Every article belongs to one of the permanent sections (Literature added
+   Dec 2026 for essays, poetry and the Islamic rulings series). Categories
    (newsTabs) are optional and sit inside a section; a category with no
    section shows under both. */
 const NEWS_SECTIONS = [
   { id: 'internal', label: 'Internal News', hint: 'What happens inside FIWA' },
-  { id: 'external', label: 'External News', hint: 'Everything outside FIWA' }
+  { id: 'external', label: 'External News', hint: 'Everything outside FIWA' },
+  { id: 'literature', label: 'Literature', hint: 'Essays, poetry, stories and the Islamic rulings series' }
 ];
+/* "All FIWA" stories (Ammar, Dec 2026): the site is for the ikhwan sector,
+   but a Literature or External News story can be shared with all of FIWA,
+   so the akhwat accounts can read it (once an admin turns it on; the
+   database decides, fitr_article_allfiwa). Internal News is never shared. */
+const canShareAllFiwa = (section) => section === 'external' || section === 'literature';
+const isAllFiwa = (a) => !!a && canShareAllFiwa(a.section) && a.audience === 'all';
 // Cover photo shapes on the Writer's desk (Dec 2026). "As uploaded" keeps
 // the photo's own shape; the others frame it (the photo itself is kept whole).
 const DESK_SHAPES = [
@@ -2347,13 +2374,15 @@ const isPublicArticle = (a) => !!a && a.section === 'external' && a.visibility =
 function articleKicker(a, { fiwaLabel = 'FIWA' } = {}) {
   const parts = [sectionLabel(a.section), a.tabLabel].filter(Boolean);
   if (a.section === 'external' && a.visibility !== 'public') parts.push(fiwaLabel);
+  if (isAllFiwa(a)) parts.push('All FIWA');
   return parts.join(' · ') || 'News';
 }
 
 async function listVisibleArticles(filter = null) {
   const all = await Store.list('articles');
   const isFiwa = Auth.isFiwa();
-  const visible = all.filter(a => isFiwa || isPublicArticle(a));
+  // The database already filters these; the demo filters here.
+  const visible = all.filter(a => Store.sectorReader ? isAllFiwa(a) : (isFiwa || isPublicArticle(a)));
   const tabs = await Store.list('newsTabs');
   visible.forEach(a => {
     a.tabLabel = tabs.find(t => t.id === a.tab)?.label || '';
@@ -4113,7 +4142,9 @@ Pages.news = {
     }
 
     // Section switch: Internal / External News
-    $('#news-sections').innerHTML = [{ id: 'all', label: 'All News' }, ...NEWS_SECTIONS].map(x => `
+    // Akhwat readers (All FIWA) never get Internal News, so it isn't offered.
+    const shownSections = Store.sectorReader ? NEWS_SECTIONS.filter(x => canShareAllFiwa(x.id)) : NEWS_SECTIONS;
+    $('#news-sections').innerHTML = [{ id: 'all', label: 'All News' }, ...shownSections].map(x => `
       <button class="section-tab ${sec === x.id ? 'active' : ''}" onclick="Pages.news.setSection('${x.id}')">${x.label}</button>
     `).join('');
 
@@ -4170,7 +4201,7 @@ Pages.news = {
     $('#news-browse').innerHTML = `
       <div class="browse-head">Browse</div>
       ${browseLink('Everything', visible.length, sec === 'all' && this.state.activeTab === 'all', "Pages.news.browse('all','all')")}
-      ${NEWS_SECTIONS.map(x => `
+      ${(Store.sectorReader ? NEWS_SECTIONS.filter(x => canShareAllFiwa(x.id)) : NEWS_SECTIONS).map(x => `
         <div class="browse-head">${x.label}</div>
         ${browseLink('All ' + x.label, count(a => a.section === x.id), sec === x.id && this.state.activeTab === 'all', `Pages.news.browse('${x.id}','all')`)}
         ${allTabs.filter(t => t.section === x.id).map(t =>
@@ -4494,6 +4525,7 @@ const Reviews = {
       if (next === 'published') {
         const f = { ...fields };
         if (f.section !== 'external') f.visibility = 'fiwa';
+        if (!canShareAllFiwa(f.section)) delete f.audience;
         const old = r.articleId ? await Store.get('articles', r.articleId) : null;
         const saved = await Store.save('articles', old ? { ...old, ...f, id: old.id } : { ...f, authorEmail: r.writerEmail });
         r.articleId = saved.id;
@@ -6093,7 +6125,7 @@ const groupByDivision = (people) => {
    any role text customised by the tribunees themselves are preserved.
    ===================================================================== */
 
-const SCHEMA_VERSION = 24;
+const SCHEMA_VERSION = 25;
 
 /* ─── THE ROSTER — EDIT THIS LIST as tribunees join or leave ───────────
    One list for both the first-time seed and the migrations.
@@ -6186,6 +6218,27 @@ const rosterAllowlist = () => [
 /* The first change-log entries (What's new), Nov 2026. The same entries
    are in supabase/seed-content.sql. */
 const CHANGELOG_SEED = [
+ {
+  "id": "chg-2026-12-10-literature",
+  "date": "2026-12-10",
+  "audience": "fiwa",
+  "title": "A Literature section",
+  "body": "Next to Internal and External News there's now Literature: essays, poetry, short stories and a series on Islamic rulings about common problems at school."
+ },
+ {
+  "id": "chg-2026-12-10-allfiwa-desk",
+  "date": "2026-12-10",
+  "audience": "tribunees",
+  "title": "Literature, and stories for all of FIWA",
+  "body": "You can now write for the new Literature section. On the Writer's desk, Readers sets who a Literature or External News story is for: Ikhwan only (the default) or All FIWA, which lets the akhwat read it too once that's switched on. Internal News always stays ikhwan only."
+ },
+ {
+  "id": "chg-2026-12-10-allfiwa-staff",
+  "date": "2026-12-10",
+  "audience": "staff",
+  "title": "Sharing stories with all of FIWA",
+  "body": "Literature and External News stories can be marked All FIWA during the checks. Nothing reaches the akhwat until an admin turns it on (allFiwa in the site settings), which waits for the Mudir's and the Advisor's OK. They would then see the News page with only those stories: no forum, notes, chat, Typing Test or profiles."
+ },
  {
   "id": "chg-2026-12-10-sectors",
   "date": "2026-12-10",
@@ -6366,6 +6419,13 @@ const SUPERVISORS = [
   { name: 'Demo Advisor',   title: 'Advisor',   login: 'advisor', review: 'advisor' },
 ];
 
+// Literature's starting categories (Dec 2026; editors can rename them).
+const LITERATURE_TABS = [
+  { id: 'tab-lit-rulings', label: 'Islamic Rulings', section: 'literature' },
+  { id: 'tab-lit-essays',  label: 'Essays',          section: 'literature' },
+  { id: 'tab-lit-poetry',  label: 'Poetry',          section: 'literature' },
+  { id: 'tab-lit-stories', label: 'Short Stories',   section: 'literature' },
+];
 // Default categories, each inside one section (decided by Ammar, Oct 2026).
 const DEFAULT_NEWS_TABS = [
   { label: 'Construction', section: 'internal' },
@@ -6374,6 +6434,7 @@ const DEFAULT_NEWS_TABS = [
   { label: 'World', section: 'external' },
   { label: 'Indonesia', section: 'external' },
   { label: 'Sports', section: 'external' },
+  ...LITERATURE_TABS,
 ];
 // Used by the v6 migration: the categories that were External News then.
 const EXTERNAL_NEWS_TABS = ['Indonesia', 'World'];
@@ -6642,6 +6703,14 @@ async function migrateLegacyData() {
 
   // ─── v24 (Dec 2026): ikhwan/akhwat screens; new change-log entry ─────
   if (current < 24) {
+    const logged = new Set((await Store.list('changes')).map(c => c.id));
+    for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
+  }
+
+  // ─── v25 (Dec 2026): the Literature section and its categories ──────
+  if (current < 25) {
+    const have = await Store.list('newsTabs');
+    for (const t of LITERATURE_TABS) if (!have.some(h => h.id === t.id)) await Store.save('newsTabs', { ...t, subtabs: [] });
     const logged = new Set((await Store.list('changes')).map(c => c.id));
     for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
   }

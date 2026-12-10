@@ -124,16 +124,18 @@ through the site's own Cloudflare functions: `functions/api/weather.js`
 banner coloured by its CAP severity: Extreme red, Severe orange, Moderate
 yellow, Minor grey. BMKG must be credited wherever its data is shown.
 
-### Internal / External News
+### News sections
 
-Every article belongs to one of two **permanent sections**: Internal News
-(inside FIWA) or External News (everything outside FIWA). They sit above
+Every article belongs to one of three **permanent sections**: Internal News
+(inside FIWA), External News (everything outside FIWA) and Literature
+(essays, poetry, short stories and the Islamic rulings series; added Dec
+2026). They sit above
 categories, are fixed in code (`NEWS_SECTIONS` in the engine), and are
 required. There are only two tiers: section, then category. Each category
 belongs to exactly one section, and an article's category is optional.
 There are no sub-categories (removed Oct 2026). Defaults: Internal News →
 Construction, Sports; External News → Science & Technology, World, Indonesia,
-Sports. Editors add more in "Manage categories". The website is the Tribune's main outlet, not a mirror of
+Sports; Literature → Islamic Rulings, Essays, Poetry, Short Stories. Editors add more in "Manage categories". The website is the Tribune's main outlet, not a mirror of
 the printed editions, so don't describe articles as "from the latest
 edition" (decided by Ammar, Oct 2026).
 
@@ -280,6 +282,15 @@ News stories an editor made Public, and the corrections to those stories.
   other sector is still being built" screen (gate `sector`); anyone on
   neither list sees "This account isn't on our list yet". An unknown
   account stays out until it is added.
+- **All FIWA stories (built Dec 2026, OFF until the Mudir and Ustadz
+  Baihaqi agree):** a Literature or External News story can be marked
+  `audience: 'all'` on the Writer's desk ("Readers: All FIWA"). Internal
+  News never can; the database strips the mark. When an admin sets
+  `allFiwa: true` in `settings/site`, akhwat accounts (gate `sector`) get
+  a read-only News page with only those stories, their corrections and
+  their pictures (`fitr_sector_reader()`, `fitr_article_allfiwa()`): no
+  forum, Newsroom, editions, profiles, Student Challenge or writing.
+  Everything else still shows the sector screen.
 - `phase` (alpha|release) in `settings/site` only changes what the closed
   screen says.
 - Both are switches in `settings/site` (`gate`: readers|open, `hours`),
