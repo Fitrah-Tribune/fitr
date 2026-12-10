@@ -170,6 +170,11 @@ $$;
 --          20:00–21:00. Admins and supervisors are never shut out. Off
 --          (Ammar, 7 Dec 2026): the school controls device times itself;
 --          the switch stays in case it is wanted later.
+--   phase: 'alpha' (default) or 'release': only changes what the closed
+--          screen says to someone not on the list.
+-- The readers list (Dec 2026) holds the ikhwan accounts that get in, and
+-- the akhwat accounts (data.sector = 'akhwat'), who don't yet: they see
+-- "Support for the other sector is still being built" (Ammar, 10 Dec).
 -- With no record, the gate is 'readers' and the hours are off.
 create or replace function public.fitr_settings() returns jsonb
 language sql stable security definer set search_path = public as $$
@@ -192,7 +197,8 @@ language sql stable as $$
 $$;
 
 -- '' when the caller may use the site now; else why not: 'alpha' (not on
--- the list) or 'hours' (outside opening hours).
+-- the list), 'sector' (on the akhwat list) or 'hours' (outside opening
+-- hours).
 create or replace function public.fitr_gate() returns text
 language plpgsql stable security definer set search_path = public as $$
 declare
@@ -200,11 +206,15 @@ declare
   me text  := public.fitr_email();
 begin
   if public.fitr_is_admin() or public.fitr_is_supervisor() then return ''; end if;
-  if coalesce(s ->> 'gate', 'readers') = 'readers'
-     and not (public.fitr_is_tribunee()
-              or (public.fitr_is_fiwa() and exists (
-                    select 1 from public.fitr_records where coll = 'readers' and owner = me))) then
-    return 'alpha';
+  if coalesce(s ->> 'gate', 'readers') = 'readers' and not public.fitr_is_tribunee() then
+    if not public.fitr_is_fiwa() then return 'alpha'; end if;
+    if exists (select 1 from public.fitr_records
+               where coll = 'readers' and owner = me and data ->> 'sector' = 'akhwat') then
+      return 'sector';
+    end if;
+    if not exists (select 1 from public.fitr_records where coll = 'readers' and owner = me) then
+      return 'alpha';
+    end if;
   end if;
   if coalesce((s ->> 'hours')::boolean, false) and not public.fitr_open_now() then return 'hours'; end if;
   return '';
@@ -229,6 +239,7 @@ language sql stable security definer set search_path = public as $$
     'gate', public.fitr_gate(),
     'signedIn', public.fitr_email() <> '',
     'hoursOn', coalesce((public.fitr_settings() ->> 'hours')::boolean, false),
+    'phase', case when public.fitr_settings() ->> 'phase' = 'release' then 'release' else 'alpha' end,
     'now', to_char(public.fitr_now_wib(), 'YYYY-MM-DD"T"HH24:MI:SS'),
     'notesBlockedUntil', (extract(epoch from public.fitr_notes_blocked_until()) * 1000)::bigint)
 $$;
@@ -446,7 +457,7 @@ declare
 begin
   if not public.fitr_known(coll) then raise exception 'Unknown collection %', coll; end if;
   if me = '' then raise exception 'Please sign in first'; end if;
-  if public.fitr_gate() = 'alpha' then raise exception 'Fitrah Tribune is open to its testers only for now'; end if;
+  if public.fitr_gate() in ('alpha', 'sector') then raise exception 'Fitrah Tribune isn''t open to this account yet'; end if;
   if public.fitr_gate() = 'hours' then raise exception 'Fitrah Tribune is closed right now'; end if;
 
   -- Typing scores: one record per person, named after their account.
