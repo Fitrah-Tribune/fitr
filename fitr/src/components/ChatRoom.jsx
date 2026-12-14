@@ -8,6 +8,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 // removed. The rules live in supabase/schema.sql (collection "chat").
 
 const MAX = 1000
+// At most one blank line between paragraphs, so pasted text keeps even gaps.
+const tidy = (t) => String(t || '').replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 const POLL_MS = 8000
 
 export default function ChatRoom({ who }) {
@@ -123,9 +125,9 @@ function Message({ m, seesRemoved, canRemove, onRemove }) {
       {m.removed ? (
         <>
           <p className="chat-gone">Message removed{removedBy ? ` by ${removedBy}` : ''}.</p>
-          {seesRemoved && m.body && <p className="chat-body was">{m.body}</p>}
+          {seesRemoved && m.body && <p className="chat-body was">{tidy(m.body)}</p>}
         </>
-      ) : <p className="chat-body">{m.body}</p>}
+      ) : <p className="chat-body">{tidy(m.body)}</p>}
     </div>
   )
 }

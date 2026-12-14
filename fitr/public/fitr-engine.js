@@ -2773,6 +2773,67 @@ function cleanStyle(el) {
   }
   if (keep.length) el.setAttribute('style', keep.join('; ')); else el.removeAttribute('style');
 }
+/* Spacing (Ammar, Dec 2026): the gaps between lines and paragraphs come
+   from the page's own styles, so typed and pasted text look the same.
+   Text pasted from Google Docs or Word brings its own line height,
+   paragraph margins (usually none) and sizes in pt; those are dropped. The
+   writer's own choices stay: sizes from the size box (var(--rte-base)) and
+   indents (margin-left in em). Pictures and videos keep their margins. */
+const SPACING_KEEP_TAGS = new Set(['IMG', 'VIDEO', 'FIGURE']);
+function cleanSpacing(el, pasted = false) {
+  if (SPACING_KEEP_TAGS.has(el.tagName) || !el.style || !el.style.length) return;
+  const ml = el.style.marginLeft;
+  ['margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'line-height'].forEach(prop => el.style.removeProperty(prop));
+  if (/^[0-9.]+em$/.test(ml)) el.style.marginLeft = ml;
+  if (el.style.fontSize && !el.style.fontSize.includes('--rte-base')) el.style.removeProperty('font-size');
+  // Only the paper's three fonts (the Font box); Arial, Calibri and the
+  // like come from pasting and are dropped, in old stories too.
+  if (el.style.fontFamily && (pasted || !/Times New Roman|Libre Baskerville|Work Sans|var\(--/.test(el.style.fontFamily))) el.style.removeProperty('font-family');
+  if (pasted) {
+    if (/^(rgb\(0, 0, 0\)|#000000|black)$/.test(el.style.color)) el.style.removeProperty('color');
+    if (/^(transparent|rgba\(0, 0, 0, 0\)|rgb\(255, 255, 255\)|#ffffff|white)$/.test(el.style.backgroundColor)) el.style.removeProperty('background-color');
+    if (/^(normal|400)$/.test(el.style.fontWeight)) el.style.removeProperty('font-weight');
+  }
+  if (!el.style.length) el.removeAttribute('style');
+}
+/* Every line of a story sits in a paragraph: a bare line, or one the
+   browser wrapped in a <div>, gets the same spacing as a typed one. */
+const INLINE_WRAP = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'SPAN', 'FONT', 'S', 'STRIKE', 'DEL', 'SUB', 'SUP']);
+const BLOCK_TAGS = new Set(['P', 'DIV', 'H2', 'H3', 'H4', 'BLOCKQUOTE', 'UL', 'OL', 'FIGURE', 'HR', 'VIDEO']);
+function paragraphise(body) {
+  const doc = body.ownerDocument;
+  for (const div of [...body.children].filter(c => c.tagName === 'DIV')) {
+    if ([...div.children].some(c => BLOCK_TAGS.has(c.tagName))) continue;
+    const p = doc.createElement('p');
+    for (const { name, value } of [...div.attributes]) p.setAttribute(name, value);
+    p.append(...div.childNodes);
+    div.replaceWith(p);
+  }
+  let run = null;
+  for (const n of [...body.childNodes]) {
+    const inline = n.nodeType === 3 ? n.textContent.trim() !== '' : (n.nodeType === 1 && !BLOCK_TAGS.has(n.tagName) && n.tagName !== 'BR');
+    if (inline) {
+      if (!run) { run = doc.createElement('p'); n.before(run); }
+      run.append(n);
+    } else {
+      // A loose <br> between paragraphs (a pasted blank line) adds an
+      // uneven gap; the paragraphs' own spacing is enough.
+      if (n.nodeType === 1 && n.tagName === 'BR') { run = null; n.remove(); continue; }
+      run = null;
+    }
+  }
+  // Empty paragraphs (Enter pressed twice, or blank lines brought in by a
+  // paste) make gaps of different sizes; paragraph spacing already
+  // separates them, so they go. A lone empty paragraph (an empty box) stays.
+  const isEmpty = (el) => (el.tagName === 'P' || el.tagName === 'DIV') &&
+    !el.textContent.replace(/[\s\u00a0\u200b]/g, '') && !el.querySelector('img, video, hr, iframe');
+  const kids = [...body.children];
+  if (kids.length > 1) kids.filter(isEmpty).forEach(el => { if (body.children.length > 1) el.remove(); });
+}
+/* Plain-text boxes (notes, chat): at most one blank line between paragraphs. */
+function tidyPlainText(t) {
+  return String(t || '').replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
 function cleanRichHTML(html) {
   const body = inertBody(html);
   const walk = (node) => {
@@ -2788,7 +2849,10 @@ function cleanRichHTML(html) {
           && !(name !== 'src' && el.tagName !== 'VIDEO' && ['controls', 'preload', 'playsinline'].includes(name));
         if (!ok) el.removeAttribute(name);
       }
-      if (el.hasAttribute('style')) cleanStyle(el);
+      if (el.hasAttribute('style')) { cleanStyle(el); cleanSpacing(el); }
+      // An inline wrapper around whole paragraphs (Google Docs pastes a
+      // <b style="font-weight:normal"> round everything) is let go.
+      if (INLINE_WRAP.has(el.tagName) && [...el.children].some(c => BLOCK_TAGS.has(c.tagName))) { el.replaceWith(...el.childNodes); continue; }
       if (el.hasAttribute('class')) {
         const cls = el.getAttribute('class').split(/\s+/).filter(c => RICH_CLASS.test(c));
         if (cls.length) el.setAttribute('class', cls.join(' ')); else el.removeAttribute('class');
@@ -2810,6 +2874,7 @@ function cleanRichHTML(html) {
     }
   };
   walk(body);
+  paragraphise(body);
   return body.innerHTML;
 }
 
@@ -2870,6 +2935,8 @@ const RichEditor = {
     } else {
       editor.innerHTML = '<p><br></p>';
     }
+    // A new line is always a new paragraph, never a bare <div>.
+    editor.addEventListener('focus', () => { try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch { /* older browsers */ } });
 
     // Track the selection inside the editor so toolbar controls that take
     // focus (dropdowns, the size box, colour and link menus) still act on the
@@ -3262,6 +3329,29 @@ const RichEditor = {
       const cd = e.clipboardData;
       if (!cd) return;
       if (cd.files && cd.files.length && takeFiles(cd.files, e)) return;
+      // Once the browser has pasted, tidy the spacing it brought along.
+      const had = new Set(editor.querySelectorAll('p, div'));
+      setTimeout(() => {
+        // Blank lines between pasted paragraphs (Docs and Word add them)
+        // would double the gap; the writer's own blank lines stay.
+        const sel = window.getSelection();
+        editor.querySelectorAll('p, div').forEach(el => {
+          if (el.textContent.trim() || el.querySelector('img, video')) return;
+          if (sel && sel.anchorNode && el.contains(sel.anchorNode)) return;
+          const prev = el.previousElementSibling, next = el.nextElementSibling;
+          if (!prev || !next) return;
+          // New blank lines go; an old one stays unless the paste landed on both sides of it.
+          if (!had.has(el) || (!had.has(prev) && !had.has(next))) el.remove();
+        });
+        editor.querySelectorAll('[style]').forEach(el => cleanSpacing(el, true));
+        // Google Docs wraps a paste in <b style="font-weight:normal">.
+        editor.querySelectorAll('b[id^="docs-internal-guid"]').forEach(b => b.replaceWith(...b.childNodes));
+        // Its blank lines arrive as loose <br>s between paragraphs.
+        [...editor.children].forEach(c => {
+          if (c.tagName === 'BR' && c.previousElementSibling && c.nextElementSibling) c.remove();
+        });
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+      }, 0);
       // A picture copied from another website arrives as a link we can't
       // use (it would load from that site): say so instead of dropping it.
       const html = cd.getData('text/html');
@@ -5512,7 +5602,7 @@ const Cases = {
     return `
       <div class="note-msg ${editors ? 'editors' : 'reader'}">
         <div class="note-msg-meta"><b>${who}</b> · ${relativeTime(m.createdAt)}</div>
-        <p>${escapeHtml(m.body)}</p>
+        <p>${escapeHtml(tidyPlainText(m.body))}</p>
       </div>`;
   }
 };
@@ -6186,6 +6276,20 @@ const rosterAllowlist = () => [
 /* The first change-log entries (What's new), Nov 2026. The same entries
    are in supabase/seed-content.sql. */
 const CHANGELOG_SEED = [
+ {
+  "id": "chg-2026-12-14-desk-spacing",
+  "date": "2026-12-14",
+  "audience": "tribunees",
+  "title": "Even spacing in the Writer's desk",
+  "body": "Text pasted from Google Docs or Word now gets the same line and paragraph spacing as text you type, in the Writer's desk, forum posts and bios. Its own fonts, pt sizes and blank lines are dropped; your bold, italics, colours, sizes from the size box and indents stay. Empty lines between paragraphs are removed, since paragraphs already have a gap. Blank lines in Newsroom chat messages are kept to one."
+ },
+ {
+  "id": "chg-2026-12-14-spacing",
+  "date": "2026-12-14",
+  "audience": "fiwa",
+  "title": "Tidier spacing in stories",
+  "body": "Stories, forum posts and bios now have the same even gaps between lines and paragraphs everywhere, including older ones that had text pasted in. Blank lines in feedback notes are kept to one."
+ },
  {
   "id": "chg-2026-12-10-sectors",
   "date": "2026-12-10",
