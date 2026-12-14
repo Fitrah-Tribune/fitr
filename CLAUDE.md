@@ -298,6 +298,14 @@ News stories an editor made Public, and the corrections to those stories.
   styles, only the editor's classes (`rte-*`, `drop-cap`), pictures only
   from the site or its own `media` storage, and `rel="noopener noreferrer"`
   on outside links.
+- **Spacing (Ammar, Dec 2026):** gaps between lines and paragraphs come
+  only from the page's styles (one set for every writing box, end of
+  `fitr.css`), so typed and pasted text look the same. `cleanRichHTML`
+  (and the editor's paste handler) drop inline margins, line heights,
+  pt sizes, fonts other than the paper's three, empty paragraphs and
+  loose `<br>`s, and put bare lines in `<p>`. Kept: sizes from the size
+  box (`--rte-base`), indents (`margin-left` in em), picture margins.
+  Plain-text notes and chat keep at most one blank line.
 - The Edition 5 demo stories (`src/lib/demo-articles.js`) are only built
   into a demo build (no Supabase keys); on the real site they come from the
   database, behind its rules.
