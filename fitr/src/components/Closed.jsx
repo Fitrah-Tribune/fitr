@@ -1,8 +1,11 @@
 /**
  * The screen shown instead of the page when someone may not use the site
  * right now (Dec 2026):
- *   'alpha': during alpha testing only Tribunees, supervisors, admins and
- *            the alpha testers get in;
+ *   'alpha':  not on the readers list. During alpha (phase 'alpha') only
+ *             Tribunees, supervisors, admins and the testers get in; after
+ *             release (phase 'release') the list is FIWA's ikhwan accounts;
+ *   'sector': on the akhwat list: the site doesn't serve that sector yet
+ *             (Ammar, 10 Dec 2026);
  *   'hours': outside FIWA's device hours (OPEN_HOURS in the engine).
  * The database enforces both (fitr_gate in supabase/schema.sql); this
  * screen only explains it.
@@ -21,6 +24,45 @@ function nextOpening(now, hours) {
 export default function Closed({ access }) {
   const F = window.FITR
   const hours = F.OPEN_HOURS || []
+  const signOut = (text) => (
+    <p className="closed-who">
+      <span>{text} <b>{F.Auth.current().email}</b>.</span>
+      <button className="btn-ghost" onClick={() => F.SignIn.signOut()}>Sign out</button>
+    </p>
+  )
+  if (access.gate === 'sector') {
+    return (
+      <section className="closed-screen">
+        <div className="closed-kicker">Coming soon</div>
+        <h2 className="closed-title">Support for the other sector is still being built</h2>
+        <p className="closed-text">
+          Fitrah Tribune is only open to FIWA’s ikhwan sector for now.
+          Insya’Allah, it’s coming soon.
+        </p>
+        {signOut('You’re signed in as')}
+      </section>
+    )
+  }
+  if (access.gate === 'alpha' && access.phase === 'release') {
+    return (
+      <section className="closed-screen">
+        <div className="closed-kicker">Fitrah Tribune</div>
+        <h2 className="closed-title">This account isn’t on our list yet</h2>
+        <p className="closed-text">
+          Fitrah Tribune is for FIWA students. Sign in with your own FIWA student
+          account. If that is what you used, the editors may not have added you
+          yet: ask a Tribunee to tell them.
+        </p>
+        {access.signedIn
+          ? signOut('You’re signed in as')
+          : (
+            <p className="closed-who">
+              <button className="btn-navy" onClick={() => F.SignIn.open()}>Sign in</button>
+            </p>
+          )}
+      </section>
+    )
+  }
   if (access.gate === 'alpha') {
     return (
       <section className="closed-screen">

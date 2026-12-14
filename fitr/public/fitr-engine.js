@@ -268,12 +268,14 @@ async function demoAccess() {
   const now = jakartaNow();
   let gate = '';
   if (!staff) {
-    const inList = allow || (email.endsWith('@fiwa.sch.id') && d._read('readers').some(r => (r.email || '').toLowerCase() === email));
-    if (settings.gate !== 'open' && !inList) gate = 'alpha';
+    const reader = email.endsWith('@fiwa.sch.id') && d._read('readers').find(r => (r.email || '').toLowerCase() === email);
+    if (settings.gate !== 'open' && !allow && reader && reader.sector === 'akhwat') gate = 'sector';
+    else if (settings.gate !== 'open' && !allow && !reader) gate = 'alpha';
     else if (settings.hours !== false && !openAt(now.slice(11, 16))) gate = 'hours';
   }
   const block = d._read('blocks').find(b => (b.email || '').toLowerCase() === email && b.until > Date.now());
-  return { gate, signedIn: !!email, hoursOn: settings.hours !== false, now, notesBlockedUntil: block ? block.until : null };
+  const phase = settings.phase === 'release' ? 'release' : 'alpha';
+  return { gate, signedIn: !!email, hoursOn: settings.hours !== false, phase, now, notesBlockedUntil: block ? block.until : null };
 }
 
 const Store = {
@@ -294,8 +296,8 @@ const Store = {
     return d.list(coll);
   },
   async isRemote()           { return (this.remote = (await pickDriver) === supabaseDriver); },
-  // May this person use the site right now? { gate: '' | 'alpha' | 'hours',
-  // signedIn, hoursOn, now (Jakarta time), notesBlockedUntil }. On Supabase
+  // May this person use the site right now? { gate: '' | 'alpha' | 'sector' |
+  // 'hours', signedIn, hoursOn, phase, now (Jakarta time), notesBlockedUntil }. On Supabase
   // the database decides (fitr_access); the demo works it out the same way
   // but starts open to everyone at any hour.
   async access() {
@@ -6091,7 +6093,7 @@ const groupByDivision = (people) => {
    any role text customised by the tribunees themselves are preserved.
    ===================================================================== */
 
-const SCHEMA_VERSION = 23;
+const SCHEMA_VERSION = 24;
 
 /* ─── THE ROSTER — EDIT THIS LIST as tribunees join or leave ───────────
    One list for both the first-time seed and the migrations.
@@ -6184,6 +6186,13 @@ const rosterAllowlist = () => [
 /* The first change-log entries (What's new), Nov 2026. The same entries
    are in supabase/seed-content.sql. */
 const CHANGELOG_SEED = [
+ {
+  "id": "chg-2026-12-10-sectors",
+  "date": "2026-12-10",
+  "audience": "staff",
+  "title": "Who can open the site after alpha",
+  "body": "After alpha the site is for FIWA's ikhwan accounts. Akhwat accounts see that support for their sector is still being built, and any account not on either list sees that it isn't on the list yet. The lists are kept by the admins."
+ },
  {
   "id": "chg-2026-11-19-typing",
   "date": "2026-11-19",
@@ -6627,6 +6636,12 @@ async function migrateLegacyData() {
       const sup = SUPERVISORS.find(p => p.review && demoEmail(p) === (a.email || '').toLowerCase());
       if (sup && a.review !== sup.review) { a.review = sup.review; await Store.save('allowlist', a); }
     }
+    const logged = new Set((await Store.list('changes')).map(c => c.id));
+    for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
+  }
+
+  // ─── v24 (Dec 2026): ikhwan/akhwat screens; new change-log entry ─────
+  if (current < 24) {
     const logged = new Set((await Store.list('changes')).map(c => c.id));
     for (const c of CHANGELOG_SEED) if (!logged.has(c.id)) await Store.save('changes', { ...c });
   }

@@ -555,6 +555,13 @@ check('public account is kept out during alpha', gate(PUB)=='alpha')
 check('kept-out student cannot write', not qt(FIWA, "select public.fitr_save('cases', '{\"kind\":\"tip\"}'::jsonb)", '2026-12-07 09:45')[0])
 check('alpha tester gets in during hours', gate(TESTER)=='' and count(TESTER,'tribunees')>0)
 check('Tribunee gets in during hours', gate(KHAL)=='')
+AKH='akhwat.student@fiwa.sch.id'
+raw(f"""insert into public.fitr_records (coll,id,owner,data) values ('readers','rdr-akh','{AKH}','{{"sector":"akhwat"}}')""")
+check('akhwat account sees the other-sector screen', gate(AKH)=='sector' and count(AKH,'articles')==0, gate(AKH))
+check('akhwat account cannot write', not qt(AKH, "select public.fitr_save('cases', '{\"kind\":\"tip\"}'::jsonb)", '2026-12-07 09:45')[0])
+ok,out = qt(AKH, "select public.fitr_access() ->> 'phase'", '2026-12-07 09:45')
+check('the closed screen is told the phase (alpha by default)', ok and out=='alpha', out)
+raw("delete from public.fitr_records where coll='readers' and id='rdr-akh'")
 for at, open_ in [('2026-12-07 09:29','hours'),('2026-12-07 09:30',''),('2026-12-07 09:59',''),('2026-12-07 10:00','hours'),
                   ('2026-12-07 12:30',''),('2026-12-07 14:09',''),('2026-12-07 14:10','hours'),('2026-12-07 15:30',''),
                   ('2026-12-07 17:49',''),('2026-12-07 17:50','hours'),('2026-12-07 20:00',''),('2026-12-07 20:59',''),
