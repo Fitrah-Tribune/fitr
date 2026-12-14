@@ -160,6 +160,17 @@ language sql immutable as $$
   select coalesce(d ->> 'section', '') = 'external' and coalesce(d ->> 'visibility', '') = 'public'
 $$;
 
+-- "All FIWA" stories (Ammar, Dec 2026): the site is for the ikhwan sector,
+-- but an editor can share a Literature or External News story with all of
+-- FIWA. The akhwat accounts (readers with sector 'akhwat') then read those
+-- stories and nothing else, and only once an admin turns on allFiwa in
+-- settings/site (it waits for the Mudir's and the Advisor's OK).
+-- Internal News is never shared.
+create or replace function public.fitr_article_allfiwa(d jsonb) returns boolean
+language sql immutable as $$
+  select coalesce(d ->> 'section', '') in ('external', 'literature') and coalesce(d ->> 'audience', '') = 'all'
+$$;
+
 -- ── Who may open the site, and when ─────────────────────────────────
 -- The site's switches live in one record, settings/site:
 --   gate:  'readers' (alpha, Dec 2026: only Tribunees, supervisors, admins
@@ -220,6 +231,13 @@ begin
   return '';
 end $$;
 
+-- An akhwat account, while "All FIWA" stories are switched on: it may read
+-- those stories (and their corrections, front-page picks and categories).
+create or replace function public.fitr_sector_reader() returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.fitr_gate() = 'sector' and coalesce((public.fitr_settings() ->> 'allFiwa')::boolean, false)
+$$;
+
 -- Feedback & Corrections spam (Ammar, Dec 2026): more than 3 notes (or
 -- additions to notes) within a minute shuts the sender out of Feedback &
 -- Corrections for a day. Returns when the block ends, or null.
@@ -240,6 +258,7 @@ language sql stable security definer set search_path = public as $$
     'signedIn', public.fitr_email() <> '',
     'hoursOn', coalesce((public.fitr_settings() ->> 'hours')::boolean, false),
     'phase', case when public.fitr_settings() ->> 'phase' = 'release' then 'release' else 'alpha' end,
+    'allFiwa', public.fitr_sector_reader(),
     'now', to_char(public.fitr_now_wib(), 'YYYY-MM-DD"T"HH24:MI:SS'),
     'notesBlockedUntil', (extract(epoch from public.fitr_notes_blocked_until()) * 1000)::bigint)
 $$;
@@ -307,6 +326,21 @@ declare
   c        public.fitr_records;
   field    text    := public.fitr_email_field(r.coll);
 begin
+  -- An akhwat account sees only what is shared with all of FIWA.
+  if public.fitr_gate() = 'sector' then
+    if not public.fitr_sector_reader() then return null; end if;
+    case r.coll
+      when 'articles' then
+        if not public.fitr_article_allfiwa(r.data) then return null; end if;
+      when 'corrections', 'featured' then
+        select * into c from public.fitr_records where coll = 'articles' and id = r.data ->> 'articleId';
+        if not found or not public.fitr_article_allfiwa(c.data) then return null; end if;
+      when 'newsTabs' then null;
+      when 'settings' then if r.id is distinct from 'sections' then return null; end if;
+      else return null;
+    end case;
+  end if;
+
   -- Who may see the row at all.
   case r.coll
     -- FIWA-only (Ammar, Nov 2026, after the Mudir's concern about the
@@ -416,14 +450,16 @@ create or replace function public.fitr_list(coll text) returns setof jsonb
 language sql stable security definer set search_path = public as $$
   select v from (
     select public.fitr_view(r) as v from public.fitr_records r
-    where r.coll = fitr_list.coll and public.fitr_gate() = ''
+    where r.coll = fitr_list.coll and (public.fitr_gate() = ''
+      or (public.fitr_sector_reader() and r.coll in ('articles', 'corrections', 'featured', 'newsTabs', 'settings')))
   ) s where v is not null
 $$;
 
 create or replace function public.fitr_get(coll text, id text) returns jsonb
 language sql stable security definer set search_path = public as $$
   select public.fitr_view(r) from public.fitr_records r
-  where r.coll = fitr_get.coll and r.id = fitr_get.id and public.fitr_gate() = ''
+  where r.coll = fitr_get.coll and r.id = fitr_get.id and (public.fitr_gate() = ''
+    or (public.fitr_sector_reader() and r.coll in ('articles', 'corrections', 'featured', 'newsTabs', 'settings')))
 $$;
 
 -- ── Write ─────────────────────────────────────────────────────────────
@@ -575,6 +611,10 @@ begin
       if coll = 'articles' and coalesce(data_ ->> 'section', '') <> 'external' then
         data_ := data_ || '{"visibility": "fiwa"}'::jsonb;
       end if;
+      -- Internal News is never shared with all of FIWA either.
+      if coll = 'articles' and coalesce(data_ ->> 'section', '') not in ('external', 'literature') then
+        data_ := data_ - 'audience';
+      end if;
 
     when 'editions' then
       if not admin then raise exception 'Only admins can manage editions'; end if;
@@ -616,13 +656,25 @@ begin
       if not admin then raise exception 'Only admins can change the allowlist'; end if;
       if owner_ is null then raise exception 'An allowlist entry needs an email'; end if;
 
-    when 'readers', 'settings', 'blocks' then
+    when 'settings' then
+      if rid = 'sections' then
+        -- Section names the Editors can change (Ammar, Dec 2026): only
+        -- Literature's; Internal and External News stay fixed.
+        if not public.fitr_can_review('editors') then raise exception 'Only Editors can rename a section'; end if;
+        data_ := jsonb_build_object('literature', left(btrim(coalesce(data_ ->> 'literature', '')), 40));
+        if data_ ->> 'literature' = '' then raise exception 'The section needs a name'; end if;
+        if data_ ->> 'literature' ~ '[<>]' then raise exception 'That name can''t be used'; end if;
+      else
+        if not admin then raise exception 'Only admins can change who opens the site'; end if;
+        if rid is distinct from 'site' then raise exception 'Unknown setting'; end if;
+      end if;
+
+    when 'readers', 'blocks' then
       if not admin then raise exception 'Only admins can change who opens the site'; end if;
       if coll = 'readers' then
         owner_ := nullif(lower(trim(coalesce(item ->> 'email', ''))), '');
         if owner_ is null or owner_ not like '%@fiwa.sch.id' then raise exception 'A reader needs a FIWA email'; end if;
       end if;
-      if coll = 'settings' and rid is distinct from 'site' then raise exception 'Unknown setting'; end if;
 
     when 'reviews' then
       -- A story on its way to the site (Ammar, Dec 2026): the writer sends
@@ -689,6 +741,7 @@ begin
               -- The Advisor's approval puts the story on the site.
               f_ := f_ - 'id' - 'createdAt' - 'updatedAt' - 'authorEmail';
               if coalesce(f_ ->> 'section', '') <> 'external' then f_ := f_ || '{"visibility": "fiwa"}'::jsonb; end if;
+              if coalesce(f_ ->> 'section', '') not in ('external', 'literature') then f_ := f_ - 'audience'; end if;
               aid_ := nullif(old.data ->> 'articleId', '');
               if aid_ is not null and exists (select 1 from public.fitr_records r where r.coll = 'articles' and r.id = aid_) then
                 update public.fitr_records r set data = f_, updated_at = now() where r.coll = 'articles' and r.id = aid_;
@@ -1014,11 +1067,16 @@ create policy "fitr media: admins read" on storage.objects
 -- FIWA-only stories) needs a FIWA account.
 create or replace function public.fitr_media_readable(bucket text, name text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.fitr_gate() = '' and (
+  select (public.fitr_gate() = '' and (
     public.fitr_is_fiwa()
     or exists (
       select 1 from public.fitr_records r
       where ((r.coll = 'articles' and public.fitr_article_public(r.data)) or r.coll = 'tribunees')
+        and strpos(r.data::text, '/m/' || bucket || '/' || name) > 0)))
+    -- An akhwat account: only the pictures in stories shared with all of FIWA.
+    or (public.fitr_sector_reader() and exists (
+      select 1 from public.fitr_records r
+      where r.coll = 'articles' and public.fitr_article_allfiwa(r.data)
         and strpos(r.data::text, '/m/' || bucket || '/' || name) > 0))
 $$;
 grant execute on function public.fitr_media_readable(text, text) to anon, authenticated;
