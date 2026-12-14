@@ -277,7 +277,7 @@ News stories an editor made Public, and the corrections to those stories.
   the `readers` list holds the ikhwan accounts (from the student.ikhwan
   group export, `ikhwan-readers.sql` in the project files). Accounts on
   the list with `sector: 'akhwat'` are kept out with a "Support for the
-  other sector is still being built" screen (gate `sector`); anyone on
+  Akhwat sector is still being built" screen (gate `sector`); anyone on
   neither list sees "This account isn't on our list yet". An unknown
   account stays out until it is added.
 - `phase` (alpha|release) in `settings/site` only changes what the closed
