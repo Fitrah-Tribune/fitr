@@ -34,10 +34,11 @@ export default function Closed({ access }) {
     return (
       <section className="closed-screen">
         <div className="closed-kicker">Coming soon</div>
-        <h2 className="closed-title">Support for the other sector is still being built</h2>
+        <h2 className="closed-title">Support for the Akhwat sector is still being built</h2>
         <p className="closed-text">
           Fitrah Tribune is only open to FIWA’s ikhwan sector for now.
-          Insya’Allah, it’s coming soon.
+          It’s coming soon, insya’allah. In the meantime, go study for the
+          exam or something ig idk
         </p>
         {signOut('You’re signed in as')}
       </section>
