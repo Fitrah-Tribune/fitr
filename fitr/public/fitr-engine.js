@@ -3114,6 +3114,19 @@ const RichEditor = {
       if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
       else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
     });
+    // Blank lines aren't kept (spacing comes from the paragraph gap), so
+    // Enter on an empty paragraph adds nothing rather than a line that
+    // disappears on save. In a list, Enter on an empty item still ends it.
+    editor.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+      let block = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+      while (block && block.parentElement !== editor) block = block.parentElement;
+      if (!block || !['P', 'DIV'].includes(block.tagName)) return;
+      if (block.textContent.replace(/[\s\u00a0\u200b]/g, '') || block.querySelector('img, video, hr')) return;
+      e.preventDefault();
+    });
     editor.addEventListener('beforeinput', (e) => {
       if (e.inputType === 'historyUndo') { e.preventDefault(); undo(); }
       if (e.inputType === 'historyRedo') { e.preventDefault(); redo(); }
@@ -3411,6 +3424,11 @@ const RichEditor = {
         divsToParagraphs(editor);
         // Google Docs wraps a paste in <b style="font-weight:normal">.
         editor.querySelectorAll('b[id^="docs-internal-guid"]').forEach(b => b.replaceWith(...b.childNodes));
+        // Blank lines at the very start or end of the story go too.
+        const blankEdge = (el) => el && ['P', 'DIV'].includes(el.tagName) && !el.textContent.replace(/[\s\u00a0\u200b]/g, '')
+          && !el.querySelector('img, video, hr') && !(sel && sel.anchorNode && el.contains(sel.anchorNode));
+        while (editor.children.length > 1 && blankEdge(editor.firstElementChild)) editor.firstElementChild.remove();
+        while (editor.children.length > 1 && blankEdge(editor.lastElementChild)) editor.lastElementChild.remove();
         // Its blank lines arrive as loose <br>s between paragraphs.
         [...editor.children].forEach(c => {
           if (c.tagName === 'BR' && c.previousElementSibling && c.nextElementSibling) c.remove();
