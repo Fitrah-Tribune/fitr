@@ -2893,7 +2893,7 @@ function tidyBlankLines(body, keep = null) {
   while (body.children.length > 1 && isBlankLine(body.lastElementChild) && body.lastElementChild !== keep) body.lastElementChild.remove();
   // A blank line needs something in it to take up a line's height.
   [...body.children].forEach(el => {
-    if (el !== keep && isBlankLine(el) && !el.querySelector('br') && !/\u00a0/.test(el.textContent)) {
+    if (el !== keep && isBlankLine(el) && (el.querySelectorAll('br').length !== 1 || el.children.length !== 1) && !/\u00a0/.test(el.textContent)) {
       el.textContent = ''; el.append(el.ownerDocument.createElement('br'));
     }
   });
@@ -2957,7 +2957,7 @@ function renderArticleBody(body) {
   // Otherwise treat as plain text with paragraph breaks
   return body.split(/\n\n+/).map(p =>
     `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`
-  ).join('');
+  ).join('<p><br></p>');
 }
 
 /* =====================================================================
@@ -3443,7 +3443,7 @@ const RichEditor = {
         if (fromHTML) {
           [...editor.children].forEach(el => {
             const prev = el.previousElementSibling;
-            if (had.has(el) || !prev || had.has(prev)) return;
+            if (!prev || (had.has(el) && had.has(prev))) return;
             if (el.tagName === 'P' && prev.tagName === 'P' && !isBlankLine(el) && !isBlankLine(prev)) {
               const b = document.createElement('p'); b.append(document.createElement('br')); el.before(b);
             }
