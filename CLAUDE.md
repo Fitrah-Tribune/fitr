@@ -306,6 +306,13 @@ News stories an editor made Public, and the corrections to those stories.
   loose `<br>`s, and put bare lines in `<p>`. Kept: sizes from the size
   box (`--rte-base`), indents (`margin-left` in em), picture margins.
   Plain-text notes and chat keep at most one blank line.
+  Pasted blocks are reshaped into the editor's own (`normaliseBlocks`):
+  h1 → h2, h5/h6 → h4, a paragraph inside a list item is unwrapped, a
+  table becomes one paragraph per row (cells joined by " · "), a wrapper
+  div around blocks is let go, and pictures from other sites are removed
+  on paste (with a toast), so the editor shows what will be published.
+  `getHTML` drops blank paragraphs (typed Enter-Enter too) and any at the
+  start or end: spacing comes only from the paragraph gap.
 - The Edition 5 demo stories (`src/lib/demo-articles.js`) are only built
   into a demo build (no Supabase keys); on the real site they come from the
   database, behind its rules.
