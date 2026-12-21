@@ -2800,8 +2800,55 @@ function cleanSpacing(el, pasted = false) {
    browser wrapped in a <div>, gets the same spacing as a typed one. */
 const INLINE_WRAP = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'SPAN', 'FONT', 'S', 'STRIKE', 'DEL', 'SUB', 'SUP']);
 const BLOCK_TAGS = new Set(['P', 'DIV', 'H2', 'H3', 'H4', 'BLOCKQUOTE', 'UL', 'OL', 'FIGURE', 'HR', 'VIDEO']);
-function paragraphise(body) {
+/* Pasted blocks are reshaped into the editor's own (Dec 2026 bug hunt), so
+   what the writer sees in the editor is what gets published:
+   - headings the editor doesn't offer (h1, h5, h6) become its nearest one;
+   - a paragraph inside a list item (Google Docs does this) is unwrapped,
+     so pasted bullets are as tight as typed ones;
+   - a table becomes one paragraph per row, cells separated by " · ";
+   - a box (figure) left with no picture or video goes, caption and all. */
+function renameEl(el, tag) {
+  const n = el.ownerDocument.createElement(tag);
+  for (const { name, value } of [...el.attributes]) n.setAttribute(name, value);
+  n.append(...el.childNodes);
+  el.replaceWith(n);
+  return n;
+}
+function normaliseBlocks(root) {
+  root.querySelectorAll('h1').forEach(h => renameEl(h, 'h2'));
+  root.querySelectorAll('h5, h6').forEach(h => renameEl(h, 'h4'));
+  root.querySelectorAll('li').forEach(li => {
+    const ps = [...li.children].filter(c => c.tagName === 'P' || c.tagName === 'DIV');
+    ps.forEach((p, i) => {
+      if (i > 0) p.before(li.ownerDocument.createElement('br'));
+      p.replaceWith(...p.childNodes);
+    });
+  });
+  root.querySelectorAll('table').forEach(table => {
+    const doc = table.ownerDocument;
+    const rows = [...table.querySelectorAll('tr')].map(tr => {
+      const p = doc.createElement('p');
+      [...tr.children].filter(c => c.tagName === 'TD' || c.tagName === 'TH').forEach((cell, i) => {
+        if (i > 0) p.append(' · ');
+        cell.querySelectorAll('p, div, br').forEach((b, j) => { if (j > 0 || b.tagName === 'BR') b.before(' '); b.replaceWith(...b.childNodes); });
+        p.append(...cell.childNodes);
+      });
+      return p;
+    }).filter(p => p.textContent.trim() || p.querySelector('img'));
+    table.replaceWith(...rows);
+  });
+  root.querySelectorAll('figure').forEach(f => { if (!f.querySelector('img, video')) f.remove(); });
+  root.querySelectorAll('figcaption').forEach(c => { if (!c.closest('figure')) c.remove(); });
+}
+/* A paste from a web page keeps its outer wrapper (<div><div>…</div></div>),
+   so its lines would never become paragraphs: a wrapper that holds blocks
+   is let go, then each remaining line-box becomes a paragraph. */
+function divsToParagraphs(body) {
   const doc = body.ownerDocument;
+  let wrapper;
+  while ((wrapper = [...body.children].find(c => c.tagName === 'DIV' && [...c.children].some(k => BLOCK_TAGS.has(k.tagName))))) {
+    wrapper.replaceWith(...wrapper.childNodes);
+  }
   for (const div of [...body.children].filter(c => c.tagName === 'DIV')) {
     if ([...div.children].some(c => BLOCK_TAGS.has(c.tagName))) continue;
     const p = doc.createElement('p');
@@ -2809,6 +2856,10 @@ function paragraphise(body) {
     p.append(...div.childNodes);
     div.replaceWith(p);
   }
+}
+function paragraphise(body) {
+  const doc = body.ownerDocument;
+  divsToParagraphs(body);
   let run = null;
   for (const n of [...body.childNodes]) {
     const inline = n.nodeType === 3 ? n.textContent.trim() !== '' : (n.nodeType === 1 && !BLOCK_TAGS.has(n.tagName) && n.tagName !== 'BR');
@@ -2836,6 +2887,7 @@ function tidyPlainText(t) {
 }
 function cleanRichHTML(html) {
   const body = inertBody(html);
+  normaliseBlocks(body);
   const walk = (node) => {
     for (const el of [...node.children]) {
       if (RICH_DROP.has(el.tagName)) { el.remove(); continue; }
@@ -2874,6 +2926,9 @@ function cleanRichHTML(html) {
     }
   };
   walk(body);
+  // A picture dropped above (from another site) can leave an empty box.
+  body.querySelectorAll('figure').forEach(f => { if (!f.querySelector('img, video')) f.remove(); });
+  body.querySelectorAll('figcaption').forEach(c => { if (!c.closest('figure')) c.remove(); });
   paragraphise(body);
   return body.innerHTML;
 }
@@ -3344,6 +3399,16 @@ const RichEditor = {
           if (!had.has(el) || (!had.has(prev) && !had.has(next))) el.remove();
         });
         editor.querySelectorAll('[style]').forEach(el => cleanSpacing(el, true));
+        // Shape the paste like the published story (see normaliseBlocks).
+        normaliseBlocks(editor);
+        // Pictures from other websites are never published, so they go now
+        // (the toast below says why) rather than vanish on publish.
+        editor.querySelectorAll('img').forEach(img => {
+          const src = (img.getAttribute('src') || '').trim().toLowerCase();
+          if (!richImageOk(src)) img.remove();
+        });
+        editor.querySelectorAll('figure').forEach(f => { if (!f.querySelector('img, video')) f.remove(); });
+        divsToParagraphs(editor);
         // Google Docs wraps a paste in <b style="font-weight:normal">.
         editor.querySelectorAll('b[id^="docs-internal-guid"]').forEach(b => b.replaceWith(...b.childNodes));
         // Its blank lines arrive as loose <br>s between paragraphs.
@@ -3379,6 +3444,14 @@ const RichEditor = {
         const clone = editor.cloneNode(true);
         clone.querySelectorAll('img.rte-image.selected').forEach(i => i.classList.remove('selected'));
         clone.querySelectorAll('.rte-resize-handle').forEach(h => h.remove());
+        // Spacing comes only from the paragraph gap (Ammar, Dec 2026): blank
+        // lines typed with Enter, and ones at the very start or end, aren't
+        // kept, so typed and pasted text are stored the same way.
+        normaliseBlocks(clone);
+        paragraphise(clone);
+        const blank = (el) => el && !el.textContent.replace(/[\s\u00a0\u200b]/g, '') && !el.querySelector('img, video, hr');
+        while (clone.children.length > 1 && blank(clone.firstElementChild)) clone.firstElementChild.remove();
+        while (clone.children.length > 1 && blank(clone.lastElementChild)) clone.lastElementChild.remove();
         return clone.innerHTML;
       },
       destroy: () => {
