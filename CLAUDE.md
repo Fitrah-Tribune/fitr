@@ -186,6 +186,10 @@ felt too dominant.)
   One exception: the About page headline, "Documenting FIWA *& Beyond*",
   sets "& Beyond" in gold Libre Baskerville italic at regular weight
   (decided by Ammar, Oct 2026).
+- **No small caps** (Ammar, Dec 2026). Work Sans has no real small
+  capitals, so `font-variant: small-caps` makes the browser shrink normal
+  capitals: thin, uneven letters (a common sign of an AI-made page). Use
+  sentence case in semibold Work Sans, or the existing uppercase labels.
 - New element? Decide which of the three jobs it does and use that variable.
   If people read it as sentences, it's `--article`; if it's a label or
   control, it's Work Sans.
