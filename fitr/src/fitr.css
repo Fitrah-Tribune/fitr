@@ -3671,7 +3671,9 @@ footer.tribune-footer { margin-top: 0.5rem; }
   letter-spacing: 0.005em;
   word-spacing: 0.02em;
 }
-.rte-shell .rte-editor p, .article-body p, .fp-text p, .tp-bio p { margin: 0 0 0.9em; }
+/* Paragraphs have no gap of their own: writers separate them with a
+   blank line, like a normal text box (Ammar, 21 Dec 2026). */
+.rte-shell .rte-editor p, .article-body p, .fp-text p, .tp-bio p { margin: 0; }
 .rte-shell .rte-editor h2, .article-body h2, .fp-text h2, .tp-bio h2 { margin: 1.5em 0 0.5em; }
 .rte-shell .rte-editor h3, .article-body h3, .fp-text h3, .tp-bio h3 { margin: 1.3em 0 0.45em; }
 .rte-shell .rte-editor blockquote, .article-body blockquote, .fp-text blockquote, .tp-bio blockquote { margin: 1em 0; }
