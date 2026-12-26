@@ -6248,7 +6248,7 @@ const DIVISIONS = [
   { name: 'Editorial',  roles: ['editor-in-chief', 'editor', 'english check'] },
   { name: 'Writing',    roles: ['journalist', 'writer'] },
   { name: 'Production', roles: ['layout', 'it & coding', 'photographer'] },
-  { name: 'Operations', roles: ['administrator', 'coordinator'] }
+  { name: 'Operations', roles: ['operations', 'administrator', 'coordinator'] }
 ];
 const divisionOf = (role) => {
   for (const part of String(role || '').toLowerCase().split('·').map(r => r.trim())) {
@@ -6308,7 +6308,7 @@ const ROSTER = [
   { name: 'Khalifah Agidra Filard',          login: 'khalifah',                     role: 'Format Editor',             grade: 'G11', admin: false },
   { name: 'Muhammad Ananda Syamsuddin',      login: null,                           role: 'Fact-Checking Editor',      grade: 'G7',  admin: false },
   // Operations
-  { name: 'Fathan Assyauqi Hiliry',          login: 'fathan',                       role: 'Administrator',             grade: 'G8',  admin: true  },
+  { name: 'Fathan Assyauqi Hiliry',          login: 'fathan',                       role: 'Operations Lead',          grade: 'G8',  admin: true  },
   { name: 'Yahya Abdullah Mahmudi',          login: null,                           role: 'Coordinator',               grade: 'G8',  admin: false },
   { name: 'Aldebaran Gibran Altaf',          login: 'aldebaran',                    role: 'IT & Coding · Writer',      grade: 'G8',  admin: true  },
   { name: 'Muhammad Arza Zaydan Suralaga',   login: 'arza',                         role: 'IT & Coding · Writer',      grade: 'G10', admin: false },
