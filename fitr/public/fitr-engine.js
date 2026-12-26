@@ -2800,8 +2800,55 @@ function cleanSpacing(el, pasted = false) {
    browser wrapped in a <div>, gets the same spacing as a typed one. */
 const INLINE_WRAP = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'SPAN', 'FONT', 'S', 'STRIKE', 'DEL', 'SUB', 'SUP']);
 const BLOCK_TAGS = new Set(['P', 'DIV', 'H2', 'H3', 'H4', 'BLOCKQUOTE', 'UL', 'OL', 'FIGURE', 'HR', 'VIDEO']);
-function paragraphise(body) {
+/* Pasted blocks are reshaped into the editor's own (Dec 2026 bug hunt), so
+   what the writer sees in the editor is what gets published:
+   - headings the editor doesn't offer (h1, h5, h6) become its nearest one;
+   - a paragraph inside a list item (Google Docs does this) is unwrapped,
+     so pasted bullets are as tight as typed ones;
+   - a table becomes one paragraph per row, cells separated by " · ";
+   - a box (figure) left with no picture or video goes, caption and all. */
+function renameEl(el, tag) {
+  const n = el.ownerDocument.createElement(tag);
+  for (const { name, value } of [...el.attributes]) n.setAttribute(name, value);
+  n.append(...el.childNodes);
+  el.replaceWith(n);
+  return n;
+}
+function normaliseBlocks(root) {
+  root.querySelectorAll('h1').forEach(h => renameEl(h, 'h2'));
+  root.querySelectorAll('h5, h6').forEach(h => renameEl(h, 'h4'));
+  root.querySelectorAll('li').forEach(li => {
+    const ps = [...li.children].filter(c => c.tagName === 'P' || c.tagName === 'DIV');
+    ps.forEach((p, i) => {
+      if (i > 0) p.before(li.ownerDocument.createElement('br'));
+      p.replaceWith(...p.childNodes);
+    });
+  });
+  root.querySelectorAll('table').forEach(table => {
+    const doc = table.ownerDocument;
+    const rows = [...table.querySelectorAll('tr')].map(tr => {
+      const p = doc.createElement('p');
+      [...tr.children].filter(c => c.tagName === 'TD' || c.tagName === 'TH').forEach((cell, i) => {
+        if (i > 0) p.append(' · ');
+        cell.querySelectorAll('p, div, br').forEach((b, j) => { if (j > 0 || b.tagName === 'BR') b.before(' '); b.replaceWith(...b.childNodes); });
+        p.append(...cell.childNodes);
+      });
+      return p;
+    }).filter(p => p.textContent.trim() || p.querySelector('img'));
+    table.replaceWith(...rows);
+  });
+  root.querySelectorAll('figure').forEach(f => { if (!f.querySelector('img, video')) f.remove(); });
+  root.querySelectorAll('figcaption').forEach(c => { if (!c.closest('figure')) c.remove(); });
+}
+/* A paste from a web page keeps its outer wrapper (<div><div>…</div></div>),
+   so its lines would never become paragraphs: a wrapper that holds blocks
+   is let go, then each remaining line-box becomes a paragraph. */
+function divsToParagraphs(body) {
   const doc = body.ownerDocument;
+  let wrapper;
+  while ((wrapper = [...body.children].find(c => c.tagName === 'DIV' && [...c.children].some(k => BLOCK_TAGS.has(k.tagName))))) {
+    wrapper.replaceWith(...wrapper.childNodes);
+  }
   for (const div of [...body.children].filter(c => c.tagName === 'DIV')) {
     if ([...div.children].some(c => BLOCK_TAGS.has(c.tagName))) continue;
     const p = doc.createElement('p');
@@ -2809,6 +2856,10 @@ function paragraphise(body) {
     p.append(...div.childNodes);
     div.replaceWith(p);
   }
+}
+function paragraphise(body) {
+  const doc = body.ownerDocument;
+  divsToParagraphs(body);
   let run = null;
   for (const n of [...body.childNodes]) {
     const inline = n.nodeType === 3 ? n.textContent.trim() !== '' : (n.nodeType === 1 && !BLOCK_TAGS.has(n.tagName) && n.tagName !== 'BR');
@@ -2816,19 +2867,36 @@ function paragraphise(body) {
       if (!run) { run = doc.createElement('p'); n.before(run); }
       run.append(n);
     } else {
-      // A loose <br> between paragraphs (a pasted blank line) adds an
-      // uneven gap; the paragraphs' own spacing is enough.
-      if (n.nodeType === 1 && n.tagName === 'BR') { run = null; n.remove(); continue; }
+      // A loose <br> between paragraphs (a pasted blank line) becomes a
+      // blank line like a typed one.
+      if (n.nodeType === 1 && n.tagName === 'BR') { run = null; const b = doc.createElement('p'); b.append(doc.createElement('br')); n.replaceWith(b); continue; }
       run = null;
     }
   }
-  // Empty paragraphs (Enter pressed twice, or blank lines brought in by a
-  // paste) make gaps of different sizes; paragraph spacing already
-  // separates them, so they go. A lone empty paragraph (an empty box) stays.
-  const isEmpty = (el) => (el.tagName === 'P' || el.tagName === 'DIV') &&
+  tidyBlankLines(body);
+}
+/* Paragraphs are separated by a blank line the writer types, like any
+   normal text box (Ammar, 21 Dec 2026: the automatic gap was confusing).
+   Paragraphs themselves have no gap. Several blank lines in a row become
+   one, and blank lines at the very start or end go. A lone empty
+   paragraph (an empty box) stays. `keep` is a line not to touch (the one
+   holding the caret). */
+function isBlankLine(el) {
+  return !!el && (el.tagName === 'P' || el.tagName === 'DIV') &&
     !el.textContent.replace(/[\s\u00a0\u200b]/g, '') && !el.querySelector('img, video, hr, iframe');
-  const kids = [...body.children];
-  if (kids.length > 1) kids.filter(isEmpty).forEach(el => { if (body.children.length > 1) el.remove(); });
+}
+function tidyBlankLines(body, keep = null) {
+  [...body.children].forEach(el => {
+    if (el !== keep && isBlankLine(el) && isBlankLine(el.previousElementSibling)) el.remove();
+  });
+  while (body.children.length > 1 && isBlankLine(body.firstElementChild) && body.firstElementChild !== keep) body.firstElementChild.remove();
+  while (body.children.length > 1 && isBlankLine(body.lastElementChild) && body.lastElementChild !== keep) body.lastElementChild.remove();
+  // A blank line needs something in it to take up a line's height.
+  [...body.children].forEach(el => {
+    if (el !== keep && isBlankLine(el) && (el.querySelectorAll('br').length !== 1 || el.children.length !== 1) && !/\u00a0/.test(el.textContent)) {
+      el.textContent = ''; el.append(el.ownerDocument.createElement('br'));
+    }
+  });
 }
 /* Plain-text boxes (notes, chat): at most one blank line between paragraphs. */
 function tidyPlainText(t) {
@@ -2836,6 +2904,7 @@ function tidyPlainText(t) {
 }
 function cleanRichHTML(html) {
   const body = inertBody(html);
+  normaliseBlocks(body);
   const walk = (node) => {
     for (const el of [...node.children]) {
       if (RICH_DROP.has(el.tagName)) { el.remove(); continue; }
@@ -2874,6 +2943,9 @@ function cleanRichHTML(html) {
     }
   };
   walk(body);
+  // A picture dropped above (from another site) can leave an empty box.
+  body.querySelectorAll('figure').forEach(f => { if (!f.querySelector('img, video')) f.remove(); });
+  body.querySelectorAll('figcaption').forEach(c => { if (!c.closest('figure')) c.remove(); });
   paragraphise(body);
   return body.innerHTML;
 }
@@ -2885,7 +2957,7 @@ function renderArticleBody(body) {
   // Otherwise treat as plain text with paragraph breaks
   return body.split(/\n\n+/).map(p =>
     `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`
-  ).join('');
+  ).join('<p><br></p>');
 }
 
 /* =====================================================================
@@ -3058,6 +3130,19 @@ const RichEditor = {
       const k = e.key.toLowerCase();
       if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
       else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
+    });
+    // One blank line separates paragraphs; a second one wouldn't be kept,
+    // so Enter on a blank line that follows another blank line adds
+    // nothing. In a list, Enter on an empty item still ends it.
+    editor.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+      let block = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+      while (block && block.parentElement !== editor) block = block.parentElement;
+      if (!block || !['P', 'DIV'].includes(block.tagName)) return;
+      if (!isBlankLine(block) || !isBlankLine(block.previousElementSibling)) return;
+      e.preventDefault();
     });
     editor.addEventListener('beforeinput', (e) => {
       if (e.inputType === 'historyUndo') { e.preventDefault(); undo(); }
@@ -3331,25 +3416,42 @@ const RichEditor = {
       if (cd.files && cd.files.length && takeFiles(cd.files, e)) return;
       // Once the browser has pasted, tidy the spacing it brought along.
       const had = new Set(editor.querySelectorAll('p, div'));
+      const fromHTML = !!cd.getData('text/html');
       setTimeout(() => {
-        // Blank lines between pasted paragraphs (Docs and Word add them)
-        // would double the gap; the writer's own blank lines stay.
         const sel = window.getSelection();
-        editor.querySelectorAll('p, div').forEach(el => {
-          if (el.textContent.trim() || el.querySelector('img, video')) return;
-          if (sel && sel.anchorNode && el.contains(sel.anchorNode)) return;
-          const prev = el.previousElementSibling, next = el.nextElementSibling;
-          if (!prev || !next) return;
-          // New blank lines go; an old one stays unless the paste landed on both sides of it.
-          if (!had.has(el) || (!had.has(prev) && !had.has(next))) el.remove();
-        });
         editor.querySelectorAll('[style]').forEach(el => cleanSpacing(el, true));
+        // Shape the paste like the published story (see normaliseBlocks).
+        normaliseBlocks(editor);
+        // Pictures from other websites are never published, so they go now
+        // (the toast below says why) rather than vanish on publish.
+        editor.querySelectorAll('img').forEach(img => {
+          const src = (img.getAttribute('src') || '').trim().toLowerCase();
+          if (!richImageOk(src)) img.remove();
+        });
+        editor.querySelectorAll('figure').forEach(f => { if (!f.querySelector('img, video')) f.remove(); });
+        divsToParagraphs(editor);
         // Google Docs wraps a paste in <b style="font-weight:normal">.
         editor.querySelectorAll('b[id^="docs-internal-guid"]').forEach(b => b.replaceWith(...b.childNodes));
         // Its blank lines arrive as loose <br>s between paragraphs.
         [...editor.children].forEach(c => {
-          if (c.tagName === 'BR' && c.previousElementSibling && c.nextElementSibling) c.remove();
+          if (c.tagName === 'BR' && c.previousElementSibling && c.nextElementSibling) {
+            const b = document.createElement('p'); b.append(document.createElement('br')); c.replaceWith(b);
+          }
         });
+        // Docs and Word space paragraphs with margins, not blank lines, so
+        // pasted paragraphs get one blank line between them, like typed ones.
+        if (fromHTML) {
+          [...editor.children].forEach(el => {
+            const prev = el.previousElementSibling;
+            if (!prev || (had.has(el) && had.has(prev))) return;
+            if (el.tagName === 'P' && prev.tagName === 'P' && !isBlankLine(el) && !isBlankLine(prev)) {
+              const b = document.createElement('p'); b.append(document.createElement('br')); el.before(b);
+            }
+          });
+        }
+        let caretLine = sel && sel.anchorNode && editor.contains(sel.anchorNode) ? sel.anchorNode : null;
+        while (caretLine && caretLine.parentElement !== editor) caretLine = caretLine.parentElement;
+        tidyBlankLines(editor, caretLine);
         editor.dispatchEvent(new Event('input', { bubbles: true }));
       }, 0);
       // A picture copied from another website arrives as a link we can't
@@ -3379,6 +3481,9 @@ const RichEditor = {
         const clone = editor.cloneNode(true);
         clone.querySelectorAll('img.rte-image.selected').forEach(i => i.classList.remove('selected'));
         clone.querySelectorAll('.rte-resize-handle').forEach(h => h.remove());
+        // At most one blank line in a row, none at the start or end.
+        normaliseBlocks(clone);
+        paragraphise(clone);
         return clone.innerHTML;
       },
       destroy: () => {
