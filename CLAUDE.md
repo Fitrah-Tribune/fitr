@@ -186,6 +186,10 @@ felt too dominant.)
   One exception: the About page headline, "Documenting FIWA *& Beyond*",
   sets "& Beyond" in gold Libre Baskerville italic at regular weight
   (decided by Ammar, Oct 2026).
+- **No small caps** (Ammar, Dec 2026). Work Sans has no real small
+  capitals, so `font-variant: small-caps` makes the browser shrink normal
+  capitals: thin, uneven letters (a common sign of an AI-made page). Use
+  sentence case in semibold Work Sans, or the existing uppercase labels.
 - New element? Decide which of the three jobs it does and use that variable.
   If people read it as sentences, it's `--article`; if it's a label or
   control, it's Work Sans.
@@ -298,14 +302,26 @@ News stories an editor made Public, and the corrections to those stories.
   styles, only the editor's classes (`rte-*`, `drop-cap`), pictures only
   from the site or its own `media` storage, and `rel="noopener noreferrer"`
   on outside links.
-- **Spacing (Ammar, Dec 2026):** gaps between lines and paragraphs come
-  only from the page's styles (one set for every writing box, end of
-  `fitr.css`), so typed and pasted text look the same. `cleanRichHTML`
-  (and the editor's paste handler) drop inline margins, line heights,
-  pt sizes, fonts other than the paper's three, empty paragraphs and
-  loose `<br>`s, and put bare lines in `<p>`. Kept: sizes from the size
-  box (`--rte-base`), indents (`margin-left` in em), picture margins.
-  Plain-text notes and chat keep at most one blank line.
+- **Spacing (Ammar, 21 Dec 2026):** paragraphs have no gap of their own.
+  Writers separate them with a typed blank line (an empty `<p><br></p>`),
+  like any normal text box; the automatic gap was confusing. Line height
+  and the gaps around headings, quotes and lists come from the page's
+  styles (one set for every writing box, end of `fitr.css`).
+  `tidyBlankLines` keeps at most one blank line in a row and none at the
+  start or end; Enter on a blank line after another blank line does
+  nothing. `cleanRichHTML` (and the editor's paste handler) drop inline
+  margins, line heights, pt sizes and fonts other than the paper's three,
+  turn loose `<br>`s between paragraphs into blank lines, and put bare
+  lines in `<p>`. Pasted Docs/Word paragraphs (spaced by margins there)
+  get one blank line between them. Kept: sizes from the size box
+  (`--rte-base`), indents (`margin-left` in em), picture margins.
+  Plain-text notes and chat keep at most one blank line. Content written
+  before this was converted once (`supabase/updates/2026-12-21-blank-line-spacing.sql`).
+  Pasted blocks are reshaped into the editor's own (`normaliseBlocks`):
+  h1 → h2, h5/h6 → h4, a paragraph inside a list item is unwrapped, a
+  table becomes one paragraph per row (cells joined by " · "), a wrapper
+  div around blocks is let go, and pictures from other sites are removed
+  on paste (with a toast), so the editor shows what will be published.
 - The Edition 5 demo stories (`src/lib/demo-articles.js`) are only built
   into a demo build (no Supabase keys); on the real site they come from the
   database, behind its rules.
